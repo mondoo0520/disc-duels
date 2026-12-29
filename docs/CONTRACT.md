@@ -959,3 +959,20 @@ M4와 M5를 다 만든 뒤 처음으로 띄워 보고, 로직 테스트와 코�
 - 과제 받기 요청은 3초 안에 과제 목록이 안 바뀌면 다시 보낸다. 설정 요청은 2초 뒤 `Settings` Attribute에 값이 없으면 다시 보낸다 (두 번까지).
 - 로비의 코인 숫자는 `DataReady`가 true가 된 뒤의 값을 기준으로 잡는다. 접속할 때 0에서 잔액으로 바뀌는 것은 번 것으로 치지 않는다.
 - 안 고친 것: `DiscView`와 `Effects`는 꾸미기 모양 모듈(`TrailStyles`, `KoStyles`, `DiscPatterns`)을 그대로 `require`한다. 그 모듈이 깨지면 원반이 안 그려진다. 지금은 `CosmeticsTests`가 모양 모듈을 돌려 보는 것으로 막는다.
+
+### 17.4 상점, 상품, 리더보드, 설정 (T2가 고쳤고 `ShopTests`에 검사가 있다)
+
+- 15.4 게임패스: 구매 창이 닫힐 때 오는 신호(`PromptGamePassPurchaseFinished`)는 클라이언트에서 시작되므로 믿지 않는다. 신호가 오면 `UserOwnsGamePassAsync`로 물어보고, 아니라고 나오면 1, 2, 4, 8, 15초 뒤에 다시 묻는다. 확인되면 콘솔에 `[DD] products: pass <키> bought`, 끝까지 아니면 `[DD] products: pass <키> reported as bought, but not owned`가 찍힌다. 같은 패스의 확인은 한 번에 하나만 돈다.
+- 15.4 영수증: 저장한 뒤 프로필의 `receipts`에 그 `PurchaseId`가 없으면 `NotProcessedYet`으로 답한다 (두 저장 사이에 다른 서버가 잠금을 가져가 프로필을 새로 불러온 경우). 콘솔 줄은 `[DD] products: receipt <키> is not in the saved profile`.
+- 15.4 나갈 때: 그 사람의 패스 표는 5초 뒤에 지운다. 나가면서 서버가 대신 받아 주는 과제 코인에 VIP 배수가 걸려야 해서다.
+- 15.6 리더보드: 목록은 StringValue다 (17.1). Studio에서는 저장소 이름에 `_Studio`가 붙는다 (`DD_Wins_v1_Studio`, 연승 판도 같다). 서버가 닫힐 때 아직 못 적은 점수를 한 번 더 적는다 (`BindToClose`). 쓰기 예산이 없으면 콘솔에 `[DD] leaderboard: scores are waiting, no write budget (...)`가 한 번 찍히고 점수는 다음 번에 적힌다.
+- 15.3 가진 것: `Owned`는 StringValue다 (17.1). 못 가진 것을 낀 프로필을 불러오면 Attribute `Equip...`만 기본값으로 보이고 `profile.equip`은 그대로 둔다. 패스 확인이 끝나면 그 꾸미기로 바뀐다.
+- 16.2 설정: `Settings` JSON은 50자를 넘으면 안 된다. 지금은 가장 길어도 27자다.
+
+### 17.5 프로필에 필드를 더할 때
+
+`Profile.repair`는 모르는 최상위 필드를 지운다. 새 서버가 더한 필드를 옛 서버가 불러와 저장하면 그 필드가 사라진다. 그래서 필드를 더할 때는 `Profile.VERSION`을 올리고 `MIGRATIONS`에 옮기는 함수를 넣는다. 옛 서버는 자기보다 새 버전의 프로필을 불러오지도 덮어쓰지도 않는다 (15.1).
+
+### 17.6 과제 칸 배경
+
+`Client.UI.Quests`의 칸만 `BackgroundTransparency` 0.12를 쓴다 (다른 칸은 `Tokens.PANEL_TRANSPARENCY` 0.35). 로비에서 이 칸 바로 뒤에 패드 표지가 서 있어서 글자가 섞여 보였다.

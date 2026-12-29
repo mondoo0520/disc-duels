@@ -23,3 +23,8 @@ desktop.ini
 .env
 *.pem
 *.key
+
+# Pictures of the game are sent to the owner, not published
+screens/
+*.png
+*.jpg
