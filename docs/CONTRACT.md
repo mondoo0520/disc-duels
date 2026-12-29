@@ -35,6 +35,7 @@
 | `ReplicatedStorage.Simulation.MatchState` | ModuleScript | A | 매치 Folder 읽기 도우미 (6절). B와 C도 `require`해서 쓴다 |
 | `ReplicatedStorage.Simulation.DiscMath` | ModuleScript | A | 순수 계산. 로직 테스트 대상 |
 | `ReplicatedStorage.Simulation.ServerIntents` | ModuleScript | A | 서버 전용 의도 테이블 (7절). B의 봇 두뇌와 디버그 훅이 여기에 쓴다 |
+| `ServerStorage.Tests` | Folder | A | Edit 모드에서 돌리는 로직 테스트 (`DiscMathTests` 등). `{passed, failed, messages}`를 돌려준다 |
 | `ServerScriptService.Server.Main` | Script | B | 서비스들을 순서대로 시작한다 |
 | `ServerScriptService.Server.Services.MatchService` | ModuleScript | B | 매치 Folder, 경기장, 원반 만들기와 지우기, 단계 진행, 점수 |
 | `ServerScriptService.Server.Services.DuelPadService` | ModuleScript | B | 결투 패드 |
@@ -253,3 +254,41 @@ BindableFunction. B의 DebugService가 만든다. `RunService:IsStudio()`일 때
 | M2 | 받아치기, 대시, 서든데스, 예비 동작, 봇 의도 적용 | 봇 두뇌 | 터치 버튼, 카메라, 이펙트와 소리 |
 
 M3부터는 그때 표를 늘린다.
+
+## 11. 수익화와 이어지는 약속 (`PLAN.md` 8절)
+
+파트를 만들기 전에 그 파트가 `PLAN.md` 8.3(사고 싶어지는 지점), 8.4(재화 흐름), 8.5(처음부터 잡아 두는 구조)의 어디에 닿는지 먼저 본다. 과제 설명에도 넣는다. 구매 유도 팝업은 만들지 않는다. 상품을 실제로 만드는 것은 사용자다.
+
+| 약속 | 내용 | 담당 | 단계 |
+|---|---|---|---|
+| 낀 꾸미기 | Player(봇은 봇 Model)의 Attribute `EquipDisc`, `EquipTrail`, `EquipKO` (string id). 서버만 쓴다. 없으면 `"default"` | M2는 B(기본값 넣기), M4는 데이터 파트 | M2 |
+| 꾸미기 표 | `ReplicatedStorage.Shared.Defs.Cosmetics`: id마다 `kind`(`Disc`, `Trail`, `KO`), `rarity`, `price`(코인. 없으면 못 삼), `source`(`Default`, `Coins`, `Level`, `Pass`), 그리는 데 쓰는 값. M2에는 `default`와 시험용 하나씩만 | 리드 | M2 |
+| 외형 그리기 | 클라이언트는 주인의 `Equip...` id로 꾸미기 표를 찾아 원반, 궤적, KO 이펙트를 그린다. 판정 크기와 보이는 크기는 스킨과 무관하게 같다. 내 것과 상대 것을 가르는 테두리 색과 경고색은 꾸미기 표와 따로 두고 스킨이 덮지 못한다 | C | M2 |
+| KO 기록 | HumanoidRootPart Attribute `KOBySlot`(맞힌 원반의 `AttackSlot`, 강제 KO면 0), `KOBounces`(그 원반의 `Bounces`). `KO`와 같은 스텝에 서버가 쓰고 라운드 초기화 때 비운다 | A | M2 |
+| 결과 알림 | `MatchService.onRoundEnded(fn)`, `MatchService.onMatchEnded(fn)`. 서버 안에서만 쓰는 콜백 등록. 인자는 표 하나: 매치 이름, 모드, 봇전 여부, 이긴 팀(무승부 0), 점수, 참가자별 `{id, team, isBot, koBySlot, koBounces}`, 걸린 시간, 기권 여부. 보상, 과제, 연승, 리더보드, 분석 이벤트가 여기에 붙는다 | B | M2 |
+| 코인 지급 | 서버 함수 하나(`RewardService.grant(player, reason, base)`)로만 코인이 들어온다. 배수가 이 한 곳에서 걸린다 | 데이터 파트 | M4 |
+| 상품 칸 | `ReplicatedStorage.Shared.Defs.Products`: 키(`DoubleCoins`, `Vip`, `LimitedBundle`, `CoinsSmall`, `CoinsMedium`, `CoinsLarge`), 종류, id(처음에는 0), 초안 가격. id가 0이면 버튼은 "준비 중" | 리드 | M4 |
+| 보이는 자리 | 라운드 결과의 KO 이펙트 이름 한 줄, 승리 화면(승자 4초), 결과 창의 코인 내역 줄("코인 2배" 줄 포함), 로비의 상점 키오스크와 "오늘의 상점" 전광판 | C, B | M3 |
+| UI 부품 | 재화 표시, 가격표, 꾸미기 카드, 등급 색, "준비 중" 버튼 상태 | UI 파트 | M3 |
+
+M1은 이 약속이 생기기 전에 만들었다. M1의 원반 외형과 색은 `DiscView` 안에 박혀 있고, M2에서 위 길로 바꾼다.
+
+## 12. M1을 만들며 정해진 것 (2026-12-29, 에이전트 보고에서)
+
+- `ExitPos`의 Y는 발을 디딜 바닥 높이다. `Round`가 몸 높이를 더해 세운다. `SpawnN`은 X, Z만 쓰고 높이는 `DiscY - Config.DiscHeight`(바닥)에서 구한다.
+- 봇 id는 -1001부터 내려간다. Studio 테스트 클라이언트의 UserId가 작은 음수라 -1부터 쓰면 겹친다. 테스트에서는 `start` 줄의 `slot2`나 매치의 `Slot2`를 읽는다.
+- 콘솔의 `round N`은 `RoundId`라 서버 전체에서 이어진다. 둘째 매치는 1부터가 아니다.
+- 8절 형식 밖의 `[DD]` 줄: `forfeit:`, `cancelled:`, `load slow:`, `pad: no match`, `respawning`(경고).
+- `Closing`에서 사람만 `ExitPos`로 옮긴다. 봇은 제자리에 두고 MatchService가 지운다.
+- 벽에 붙어 던지면 출발 지점을 벽에서 원반 반지름만큼 떼어 놓는다 (겹친 벽은 `Spherecast`가 못 찾는다).
+- `RoundEnd` 동안 원반은 계속 날지만 맞음 판정은 없다. 싸우는 중에 새로 스폰된 캐릭터는 KO로 본다. 시작 자리에서 `ArenaLength`의 2배 넘게 벗어난 원반은 회수한다.
+- `forceThrow`와 `forceKO`는 싸움이 풀린 뒤(`live` 줄 뒤)에만 먹는다. 카운트다운 중에 부르면 버려진다. 디버그 훅은 실패하면 `false, 이유`를 돌려준다 (`StartBotMatch`는 `nil, 이유`).
+- 무승부 판정은 서버 프레임 단위다. 한 프레임 안에 양쪽이 KO면 무승부다.
+- `MatchState`에 `idOf`, `getPlayer`, `isLive`, `MAX_SLOTS`가 더 있다. `isLive`, `canAct`, `isSudden`은 `time()`을 쓰므로 시뮬레이션 밖의 클라이언트 코드는 부르지 않는다.
+- `Walls`에는 벽 파트를 직계 자식으로만 둔다 (클라이언트가 직계 자식 수를 `WallCount`와 비교한다). `Floor`에는 자식이 하나 이상 있다.
+- 점수는 `RoundId`를 바꾸기 전에 올린다. 매치 승패 글자는 `RoundEnd`에서 점수가 `WinScore`에 닿았는지로 띄우는 것이 안전하다 (`Winner`는 `Closing`에서 적히고 곧 Folder가 지워진다).
+- 카운트다운과 KO 동안 걷기는 0이지만 점프는 막지 않는다. 안쪽 벽은 점프로 올라설 수 없게 높이 9다.
+- 터치와 게임패드의 조준은 M2까지 캐릭터가 보는 방향이다. 마우스 조준은 `PreferredInput`이 키보드·마우스일 때만 쓴다.
+- 클라이언트가 만드는 보이는 원반과 섬광은 `Workspace.ClientFx`에 들어간다.
+- 테스트용 조준 고정: Client 데이터모델에서 `Client.Controllers.Input` 모듈에 Vector3 Attribute `DebugAim`을 넣는다 (Studio에서만).
+- M2를 시작할 때 `Config`로 옮길 지역 상수: `KoLinger`(1), 팀 색 둘, 궤적 길이(0.5), `CoverHeight`(9), `RootHeight`(3.2), `ExitRadius`(A는 10, B는 15로 서로 다르다. 하나로 맞춘다).
