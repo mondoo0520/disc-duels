@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>원반 결투 M3 UI 배치</title>
+<style>
+/* ---------- 문서 ---------- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #e9ecf1; color: #1b2130; font: 15px/1.6 "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
+main { max-width: 1760px; margin: 0 auto; padding: 28px 24px 80px; }
+h1 { font-size: 26px; line-height: 1.3; }
+h2 { font-size: 21px; margin: 56px 0 6px; padding-top: 16px; border-top: 2px solid #1b2130; }
+h3 { font-size: 15px; margin: 22px 0 8px; }
+p, li { max-width: 78em; }
+ul { padding-left: 20px; margin: 8px 0; }
+nav { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; }
+nav a { color: #1a5fb4; }
+.pair { display: grid; grid-template-columns: 844fr 693fr; gap: 14px; align-items: start; }
+@media (max-width: 1000px) { .pair { grid-template-columns: 1fr; } }
+figure { min-width: 0; }
+figcaption { font-size: 13px; color: #4c566a; margin-bottom: 4px; }
+.frame { position: relative; overflow: hidden; border-radius: 8px; background: #20242e; cursor: zoom-in; width: 100%; }
+.frame.big { position: fixed; inset: 0; margin: auto; z-index: 50; cursor: zoom-out; border-radius: 0; box-shadow: 0 0 0 100vmax #0c0f16; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 13px; margin-top: 10px; background: #fff; }
+th, td { border: 1px solid #cdd3dd; padding: 4px 9px; text-align: left; white-space: nowrap; }
+th { background: #dde2ea; }
+td.bad { background: #ffd9d9; }
+.sum { margin-top: 10px; padding: 10px 14px; background: #fff; border: 1px solid #cdd3dd; max-width: 78em; }
+code { font-family: Consolas, monospace; font-size: 13px; }
+
+/* ---------- UI 키트 (게임 화면). 크기는 PC 1920x1080 기준 px x --u ----------
+   --u 가 전역 UIScale 이다: PC 1, 태블릿 0.75, 폰 0.64 */
+.stage {
+  --bg: #141822; --card: #232a3a; --line: #3a4459; --text: #ffffff; --sub: #b9c3d6;
+  --mine: #40c8ff; --enemy: #ff7830; --threat: #ff3c5a; --sudden: #ffcd50;
+  --win: #5fe678; --lose: #ff5555; --coin: #ffd75e; --main: #ffffff; --press: #96d7f5;
+  --r0: #9aa3b2; --r1: #dfe5ee; --r2: #69d08a; --r3: #6c93ff; --r4: #bb7dff; --r5: #ffa928;
+  position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden;
+  color: var(--text); font-weight: 800; line-height: 1.2;
+  font-family: "Builder Sans", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+}
+.stage svg { display: block; }
+.box { position: absolute; }
+.t1 { font-size: calc(72px * var(--u)); } .t2 { font-size: calc(36px * var(--u)); }
+.t3 { font-size: calc(28px * var(--u)); } .t4 { font-size: calc(23px * var(--u)); }
+.t5 { font-size: calc(20px * var(--u)); } .sub { color: var(--sub); font-weight: 600; }
+.nw { white-space: nowrap; }
+.edge { text-shadow: 0 0 3px var(--bg), 0 2px 4px var(--bg), 0 0 8px var(--bg); }
+.panel { background: rgba(20,24,34,.65); border-radius: calc(16px * var(--u)); }
+.window { background: rgba(20,24,34,.95); border: 2px solid var(--line); border-radius: calc(22px * var(--u)); display: flex; flex-direction: column; overflow: hidden; }
+.row { display: flex; align-items: center; } .col { display: flex; flex-direction: column; }
+.mid { justify-content: center; text-align: center; } .btw { justify-content: space-between; }
+.g1 { gap: calc(8px * var(--u)); } .g2 { gap: calc(16px * var(--u)); } .fill { flex: 1; min-width: 0; min-height: 0; }
+.pad { padding: calc(20px * var(--u)); } .padx { padding: 0 calc(16px * var(--u)); }
+.btn { display: flex; align-items: center; justify-content: center; gap: calc(10px * var(--u)); white-space: nowrap;
+  height: max(44px, calc(56px * var(--u))); min-width: 44px; padding: 0 calc(22px * var(--u)); border-radius: calc(14px * var(--u));
+  font-size: calc(25px * var(--u)); background: var(--main); color: var(--bg); }
+.btn.second { background: var(--card); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
+.btn.off { background: #2c3344; color: #a4aec2; }
+.btn.bar { height: 100%; width: 100%; padding: 0; }
+.tab { display: flex; align-items: center; justify-content: center; height: max(44px, calc(54px * var(--u))); padding: 0 calc(20px * var(--u)); white-space: nowrap;
+  font-size: calc(24px * var(--u)); color: var(--sub); border-bottom: 3px solid transparent; }
+.tab.on { color: var(--text); border-color: var(--text); }
+.meter { height: calc(16px * var(--u)); background: #39435a; border-radius: 99px; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--press); border-radius: 99px; }
+.chip { display: inline-flex; align-items: center; gap: calc(8px * var(--u)); white-space: nowrap; }
+.dot { width: calc(14px * var(--u)); height: calc(14px * var(--u)); border-radius: 50%; flex: none; }
+.ico { width: calc(28px * var(--u)); height: calc(28px * var(--u)); flex: none; }
+.item { background: var(--card); border-radius: calc(14px * var(--u)); overflow: hidden; display: flex; flex-direction: column; border-bottom: calc(7px * var(--u)) solid var(--rc); min-width: 0; }
+.item.sel { box-shadow: 0 0 0 3px #fff; }
+.item .pic { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: calc(8px * var(--u)); }
+.item .pic svg, .show svg { height: 100%; width: 100%; }
+.item .txt { padding: 0 calc(12px * var(--u)) calc(8px * var(--u)); }
+.show { background: #1b2130; border-radius: calc(14px * var(--u)); }
+.cells { display: grid; gap: calc(16px * var(--u)); }
+.toast { background: rgba(20,24,34,.92); border-radius: 99px; padding: calc(12px * var(--u)) calc(26px * var(--u)); }
+.abil { position: relative; background: rgba(20,24,34,.65); overflow: hidden; }
+.box.abil { position: absolute; }
+.abil .ic { position: absolute; left: 27%; top: 17%; width: 46%; height: 46%; }
+.abil .key ~ .nm { bottom: 7%; }
+.abil.keyed .ic { left: 33%; top: 24%; width: 40%; height: 40%; }
+.abil .nm { position: absolute; left: 0; right: 0; bottom: 9%; text-align: center; white-space: nowrap; }
+.abil .key { position: absolute; left: 8%; top: 5%; color: #d3daea; }
+.abil .cover { position: absolute; left: 0; right: 0; top: 0; background: rgba(20,24,34,.72); }
+.abil .sec { position: absolute; left: 0; right: 0; top: 20%; text-align: center; }
+.core { border: 1.5px dashed #a8b2c5; border-radius: 10px; color: #dbe2ef; font-weight: 500; font-size: 12px; display: flex; align-items: center; justify-content: center; text-align: center; background: rgba(20,24,34,.25); }
+.pc .core { font-size: 20px; }
+.round { border-radius: 50%; }
+.scene { position: absolute; inset: 0; }
+.guide { position: absolute; border: 1.5px dashed rgba(255,255,255,.35); pointer-events: none; }
+.sign { background: rgba(20,24,34,.88); border-radius: 18px; color: #fff; text-align: center; padding: 14px 18px; border-bottom: 8px solid var(--c); }
+.kit { padding: 26px; background: #171c28; border-radius: 8px; position: static; transform: none; --u: 1; overflow: visible; }
+.kit h3 { color: #fff; margin: 26px 0 10px; font-size: 18px; } .kit h3:first-child { margin-top: 0; }
+.sw { width: 132px; font-size: 13px; font-weight: 600; } .sw i { display: block; height: 46px; border-radius: 8px; margin-bottom: 4px; border: 1px solid #59647c; }
+.wrap { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+</style>
+</head>
+<body>
+<main>
+<h1>원반 결투 M3 UI 배치</h1>
+<p>왼쪽은 폰 가로 844×390, 오른쪽은 PC 1920×1080이다. <b>화면을 누르면 크게 보인다</b> (다시 누르거나 Esc로 닫는다). 이름, 점수, 코인 값은 전부 예시다. 싸움 장면은 자리만 보이는 그림이다. 점선은 Roblox가 그리는 기본 UI 자리라 우리가 만들지 않는다.</p>
+<nav>
+<a href="#s1">1 매치 HUD</a><a href="#s2">2 라운드 결과</a><a href="#s3">3 매치 결과</a><a href="#s4">4 로비 HUD</a><a href="#s5">5 상점 창</a><a href="#s6">6 전광판</a><a href="#s7">7 UI 키트</a>
+</nav>
+<h3>표 읽는 법과 Studio로 옮기는 법</h3>
+<ul>
+<li>표의 위치와 크기는 <code>왼쪽, 위 / 너비 × 높이</code>이고 전체 화면 대비 %다. 아래 스크립트의 <code>LAYOUT</code>에 px 원본이 있고, 표는 그려진 화면을 재서 만든다.</li>
+<li>폰의 안전 영역은 왼쪽 47, 오른쪽 47, 아래 21px을 뺀 750×369로 잡았다. "폰 Scale"은 그 안에서의 비율이라 <code>ScreenInsets = DeviceSafeInsets</code>인 ScreenGui에 그대로 넣는다. PC는 화면 %가 곧 Scale이다.</li>
+<li>로비 맨 윗줄은 <code>TopbarSafeInsets</code>, 상점 창은 <code>CoreUISafeInsets</code>에 넣는다. 상단 바 높이와 Roblox 버튼 폭은 기기마다 다르니 숫자로 박지 않는다. 이 두 곳은 표의 px을 크기로만 쓰고 위치는 그 영역 안에서 다시 잡는다.</li>
+<li>글자와 안쪽 여백은 전역 <code>UIScale</code> 하나로 줄인다: PC 1, 태블릿 0.75, 폰 0.64. 터치 대상은 그 뒤에도 44px 밑으로 내려가지 않게 한다.</li>
+</ul>
+<div id="screens"></div>
+</main>
+
+<script>
+"use strict";
+/* ================= 기기와 배치 (px, [왼쪽, 위, 너비, 높이]) ================= */
+const DEV = {
+  phone: { w: 844, h: 390, u: 0.64, safe: [47, 0, 47, 21], label: "폰 844×390" },
+  pc:    { w: 1920, h: 1080, u: 1, safe: [0, 0, 0, 0], label: "PC 1920×1080" },
+};
+const LAYOUT = {
+  // 1 매치 HUD
+  score:     { pc: [778, 11, 365, 81],    phone: [312, 4, 220, 40] },
+  notice:    { pc: [660, 104, 600, 44],   phone: [272, 47, 300, 26] },
+  crosshair: { pc: [951, 531, 18, 18],    phone: [413, 186, 18, 18] },
+  status:    { pc: [803, 967, 315, 97] }, // 정사각형 97px 셋, 사이 12px. 폰에서는 버튼이 대신한다
+  // 2 라운드 결과
+  word:      { pc: [720, 390, 480, 98],   phone: [272, 124, 300, 60] },
+  koLine:    { pc: [660, 494, 600, 52],   phone: [252, 187, 340, 34] },
+  // 3 매치 결과
+  title:     { pc: [260, 74, 700, 115],   phone: [160, 2, 220, 60] },
+  final:     { pc: [260, 190, 700, 50],   phone: [160, 62, 220, 30] },
+  plate:     { pc: [310, 846, 600, 174],  phone: [80, 262, 330, 100] },
+  rewards:   { pc: [1180, 170, 640, 740], phone: [437, 8, 354, 354] },
+  // 4 로비 HUD
+  level:     { pc: [136, 6, 196, 46],     phone: [151, 6, 100, 44] },
+  coins:     { pc: [342, 6, 160, 46],     phone: [257, 6, 96, 44] },
+  queue:     { pc: [700, 6, 520, 48],     phone: [360, 6, 286, 44] },
+  shopBtn:   { pc: [1690, 6, 160, 46],    phone: [653, 6, 92, 44] },
+  setBtn:    { pc: [1858, 6, 46, 46],     phone: [750, 6, 44, 44] },
+  quests:    { pc: [16, 470, 350, 200],   phone: [51, 58, 212, 108] },
+  botAsk:    { pc: [610, 64, 700, 68],    phone: [272, 56, 374, 50] },
+  toast:     { pc: [660, 900, 600, 56],   phone: [262, 326, 320, 36] },
+  // 5 상점 창
+  shop:      { pc: [300, 130, 1320, 830], phone: [51, 58, 742, 308] },
+};
+/* 폰 싸움 버튼: 지금 TouchButtons.layout 과 같은 계산. 기본 점프 버튼의 자리에서 출발한다 */
+function touchLayout(d) {
+  const W = d.w - 94, H = d.h - 21, big = Math.min(.105 * d.w, .24 * d.h) / 2, small = Math.min(.09 * d.w, .24 * d.h) / 2;
+  const jump = [W - 60, H - 55], jr = 36, gap = 8, reach = (jr + big + gap) * Math.SQRT1_2;
+  const along = s => Math.max(jr + small + gap, reach + Math.sqrt(Math.max(0, (big + small + gap) ** 2 - (reach + s) ** 2)));
+  const c = (x, y, r) => [x - r + 47, y - r, r * 2, r * 2];
+  return { jump: c(jump[0], jump[1], jr), parry: c(jump[0] - reach, jump[1] - reach, big),
+    disc: c(jump[0] + 10, jump[1] - along(10), small), dash: c(jump[0] - along(10), jump[1] + 10, small) };
+}
+
+/* ================= 예시 데이터 ================= */
+const RARITY = ["기본", "일반", "고급", "희귀", "영웅", "전설"];
+const DISCS = [ // 이름, 등급, 상태, 몸통색, 무늬색, 무늬
+  ["기본 원반", 0, "own", "#ebf0f5", "#b9c3d1", 0], ["벌집", 1, "on", "#e8b84a", "#8a5a1c", 1],
+  ["단추", 1, "own", "#7fc4b0", "#2e6a5b", 2], ["물방울", 1, 150, "#9cc9ea", "#3f79ad", 3],
+  ["조각보", 1, 150, "#d98ba0", "#6d3f66", 4], ["소용돌이 사탕", 2, 400, "#f6f0ea", "#d2527c", 5],
+  ["톱니바퀴", 2, 400, "#9aa0ab", "#4a505c", 1], ["나이테", 2, "레벨 8 보상", "#c99a66", "#7b4f2a", 6],
+  ["유리 창문", 3, 900, "#7b9be0", "#e9d27a", 4], ["밤바다", 3, 900, "#274a7a", "#a9d8f0", 6],
+  ["번개 금", 3, 900, "#4b4660", "#f1e06a", 5], ["용암 껍질", 4, 1800, "#3a2b2b", "#f0713a", 3],
+];
+const KOS = [
+  ["기본 KO", 0, "own", "#ebf0f5", "#b9c3d1"], ["비눗방울", 3, 900, "#a9d8f0", "#e7b6e8"],
+  ["색종이 폭죽", 3, "on", "#ffd65c", "#78dcff"], ["먹물 번짐", 4, 1800, "#6a6f86", "#aeb6cc"],
+  ["종이학 떼", 4, 1800, "#f3b7c4", "#fff3df"], ["별 무더기", 5, 3500, "#ffd65c", "#fff6cf"],
+  ["거대 도장", 5, 3500, "#d8504a", "#f4cdb8"],
+];
+const PRODUCTS = [
+  ["코인 2배", "한 판 끝의 코인이 두 배", "149 로벅스", 2], ["VIP", "칭호 이름표, 전용 궤적, 일일 과제 +50%", "199 로벅스", 3],
+  ["한정 꾸미기 묶음", "원반, 궤적, KO 이펙트 한 벌", "249 로벅스", 1], ["500 코인", "", "49 로벅스", 0],
+  ["1,500 코인", "", "129 로벅스", 0], ["4,000 코인", "", "299 로벅스", 0],
+];
+
+/* ================= 그림 ================= */
+const svg = (vb, body, cls = "") => `<svg class="${cls}" viewBox="${vb}">${body}</svg>`;
+const ICON = {
+  disc: `<circle cx="50" cy="50" r="40" fill="none" stroke="#fff" stroke-width="10"/><circle cx="50" cy="50" r="17" fill="#fff"/>`,
+  parry: `<rect x="24" y="4" width="18" height="92" rx="9" fill="#fff" transform="rotate(20 33 50)"/><circle cx="76" cy="34" r="18" fill="#fff"/>`,
+  dash: `<path d="M16 20 42 50 16 80M54 20 80 50 54 80" fill="none" stroke="#fff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>`,
+  coin: `<circle cx="50" cy="50" r="44" fill="#ffd75e"/><circle cx="50" cy="50" r="28" fill="none" stroke="#a87414" stroke-width="8"/>`,
+  shop: `<path d="M14 40h72v46H14z" fill="#fff"/><path d="M8 40 20 12h60l12 28z" fill="#fff" opacity=".75"/><rect x="42" y="56" width="17" height="30" fill="#141822"/>`,
+  gear: `<circle cx="50" cy="50" r="25" fill="none" stroke="#fff" stroke-width="15"/><path d="M50 4v18M50 78v18M4 50h18M78 50h18M17 17l13 13M70 70l13 13M83 17 70 30M30 70 17 83" stroke="#fff" stroke-width="13"/>`,
+  x: `<path d="M20 20 80 80M80 20 20 80" stroke="#fff" stroke-width="13" stroke-linecap="round"/>`,
+};
+const icon = n => svg("0 0 100 100", ICON[n], "ico");
+function discPic(d) {
+  const [, , , a, b, p] = d, spoke = (n, w) => Array.from({ length: n }, (_, i) => `<rect x="${50 - w / 2}" y="16" width="${w}" height="20" rx="3" fill="${b}" transform="rotate(${i * 360 / n} 50 50)"/>`).join("");
+  const pat = ["", spoke(6, 14), `<g fill="${b}"><circle cx="38" cy="38" r="6"/><circle cx="62" cy="38" r="6"/><circle cx="38" cy="62" r="6"/><circle cx="62" cy="62" r="6"/></g>`,
+    `<g fill="${b}"><circle cx="34" cy="36" r="9"/><circle cx="66" cy="44" r="6"/><circle cx="46" cy="68" r="8"/></g>`,
+    `<path d="M50 16V84M16 50H84M27 27 73 73" stroke="${b}" stroke-width="7"/>`,
+    `<path d="M50 50C50 30 72 30 74 50M50 50C70 50 70 72 50 74M50 50C50 70 28 70 26 50M50 50C30 50 30 28 50 26" stroke="${b}" stroke-width="8" fill="none"/>`,
+    `<circle cx="50" cy="50" r="27" fill="none" stroke="${b}" stroke-width="5"/><circle cx="50" cy="50" r="16" fill="none" stroke="${b}" stroke-width="5"/>`][p];
+  return svg("0 0 100 100", `<circle cx="50" cy="50" r="44" fill="${a}"/>${pat}<circle cx="50" cy="50" r="7" fill="${b}"/><circle cx="50" cy="50" r="44" fill="none" stroke="#40c8ff" stroke-width="5"/>`);
+}
+function koPic(k) {
+  let s = "";
+  for (let i = 0; i < 16; i++) { const a = i * 2.4, r = 14 + (i * 13) % 32; s += `<rect x="${50 + Math.cos(a) * r - 4}" y="${50 + Math.sin(a) * r - 4}" width="8" height="8" rx="${i % 2 ? 4 : 1}" fill="${k[3 + i % 2]}" transform="rotate(${i * 25} 50 50)"/>`; }
+  return svg("0 0 100 100", s + `<circle cx="50" cy="50" r="10" fill="${k[3]}"/>`);
+}
+/* 캐릭터 자리: x, y 는 발 위치, h 는 키 */
+function man(x, y, h, body, rim, disc) {
+  const w = h * .34;
+  return `<ellipse cx="${x}" cy="${y}" rx="${w * .8}" ry="${h * .06}" fill="#000" opacity=".28"/><g fill="${body}" stroke="${rim}" stroke-width="${h * .018}">
+  <rect x="${x - w * .42}" y="${y - h * .4}" width="${w * .36}" height="${h * .4}" rx="${h * .04}"/><rect x="${x + w * .06}" y="${y - h * .4}" width="${w * .36}" height="${h * .4}" rx="${h * .04}"/>
+  <rect x="${x - w * .85}" y="${y - h * .74}" width="${w * .32}" height="${h * .36}" rx="${h * .04}"/><rect x="${x + w * .53}" y="${y - h * .74}" width="${w * .32}" height="${h * .36}" rx="${h * .04}"/>
+  <rect x="${x - w * .5}" y="${y - h * .76}" width="${w}" height="${h * .4}" rx="${h * .04}"/><circle cx="${x}" cy="${y - h * .88}" r="${h * .11}"/></g>` +
+  (disc ? `<ellipse cx="${x + w * .95}" cy="${y - h * .42}" rx="${h * .14}" ry="${h * .1}" fill="${disc}" stroke="${rim}" stroke-width="${h * .02}"/>` : "");
+}
+const MINE = "#40c8ff", ENEMY = "#ff7830";
+function arena(k, o = {}) {
+  const { w, h } = DEV[k], y = h * .4, P = (x, yy) => `${w * x} ${yy}`;
+  let s = `<rect width="${w}" height="${h}" fill="#5d687c"/><path d="M${P(.2, h * .14)}H${w * .8}V${y}H${w * .2}Z" fill="#8791a5"/>
+  <path d="M0 0 ${P(.2, h * .14)}V${y}L0 ${h * .82}Z" fill="#747f94"/><path d="M${w} 0 ${P(.8, h * .14)}V${y}L${w} ${h * .82}Z" fill="#747f94"/>
+  <path d="M0 ${h * .82} ${P(.2, y)}H${w * .8}L${w} ${h * .82}V${h}H0Z" fill="#4b566b"/>
+  <path d="M0 ${h * .5} ${P(.2, h * .3)}H${w * .8}L${w} ${h * .5}" fill="none" stroke="#d9e3f0" stroke-width="${h * .012}" opacity=".7"/>
+  <path d="M${P(.08, h * .66)}H${w * .92}M${P(.5, y)}V${h}" stroke="#66728a" stroke-width="${h * .006}"/>`;
+  if (o.fight) s += `<rect x="${w * .27}" y="${h * .33}" width="${w * .1}" height="${h * .17}" fill="#97a1b4"/><rect x="${w * .64}" y="${h * .35}" width="${w * .08}" height="${h * .13}" fill="#97a1b4"/>
+  <path d="M${P(.8, h * .36)}L${w * .62} ${h * .5}" stroke="${ENEMY}" stroke-width="${h * .012}" opacity=".6"/><ellipse cx="${w * .61}" cy="${h * .505}" rx="${w * .018}" ry="${h * .02}" fill="#d98ba0" stroke="${ENEMY}" stroke-width="${h * .007}"/>
+  ${man(w * .55, h * .49, h * .15, "#c3b1a6", ENEMY)}${o.two ? man(w * .45, h * .48, h * .14, "#a9b8a6", ENEMY) : ""}
+  ${man(w * .42, h * .88, h * .36, "#8f9db8", MINE, o.out ? "" : "#e8b84a")}`;
+  if (o.burst) { const c = ["#ffd65c", "#78dcff", "#ff82be", "#96ffaa"]; for (let i = 0; i < 34; i++) { const a = i * 2.4, r = h * (.03 + (i * 7 % 17) / 90); s += `<rect x="${w * .5 + Math.cos(a) * r * 1.5}" y="${h * .66 + Math.sin(a) * r}" width="${h * .02}" height="${h * .014}" fill="${c[i % 4]}" transform="rotate(${i * 31} ${w * .5 + Math.cos(a) * r * 1.5} ${h * .66 + Math.sin(a) * r})"/>`; } }
+  if (o.dim) s += `<rect width="${w}" height="${h}" fill="#141822" opacity="${o.dim}"/>`;
+  if (o.win) { const x = k === "pc" ? 610 : 245, f = k === "pc" ? 800 : 250, H = k === "pc" ? 520 : 158, c = o.win > 0 ? MINE : ENEMY;
+    s += `<ellipse cx="${x}" cy="${f}" rx="${H * .55}" ry="${H * .1}" fill="none" stroke="${c}" stroke-width="${H * .02}"/>${man(x, f, H, o.win > 0 ? "#8f9db8" : "#c3b1a6", c)}`; }
+  return svg(`0 0 ${w} ${h}`, s, "scene");
+}
+function lobby(k, alone) {
+  const { w, h } = DEV[k], y = h * .46;
+  let s = `<rect width="${w}" height="${h}" fill="#9db4c9"/><rect y="${y - h * .1}" width="${w}" height="${h * .1}" fill="#7c8aa0"/><rect y="${y}" width="${w}" height="${h}" fill="#77818f"/>
+  <path d="M${w * .47} ${h}L${w * .49} ${h * .6}" stroke="${MINE}" stroke-width="${h * .012}"/><path d="M${w * .53} ${h}L${w * .51} ${h * .6}" stroke="${ENEMY}" stroke-width="${h * .012}"/>`;
+  if (!alone) [[.33, .62], [.5, .57], [.67, .62]].forEach(([x, yy]) => s += `<ellipse cx="${w * x}" cy="${h * yy}" rx="${w * .06}" ry="${h * .035}" fill="#aab4c3" stroke="#fff" stroke-width="${h * .006}"/>`);
+  s += (alone ? "" : man(w * .335, h * .62, h * .13, "#b9a6c3", "#6b7486", "#9cc9ea")) + man(w * .5, h * .93, h * .3, "#8f9db8", "#5d6a80", "#e8b84a");
+  return svg(`0 0 ${w} ${h}`, s, "scene");
+}
+
+/* ================= 부품 ================= */
+/* 표에 재서 넣을 것: data-m 이름, data-t 터치 대상, data-a 싸우는 내내 떠 있는 것 */
+const mark = (n, f = "") => ` data-m="${n}"${f.includes("t") ? " data-t" : ""}${f.includes("a") ? " data-a" : ""}`;
+function box(k, rect, html, cls = "", name = "", f = "") {
+  const r = typeof rect === "string" ? LAYOUT[rect][k] : rect;
+  return r ? `<div class="box ${cls}" style="left:${r[0]}px;top:${r[1]}px;width:${r[2]}px;height:${r[3]}px"${name ? mark(name, f) : ""}>${html}</div>` : "";
+}
+const coin = (n, t = "t4") => `<span class="chip ${t}">${icon("coin")}${n}</span>`;
+const rar = (r, t = "t5") => `<span class="chip ${t}" style="color:var(--r${r})"><i class="dot" style="background:var(--r${r})"></i>${RARITY[r]}</span>`;
+const core = (k, extra = "") => (k === "pc" ? box(k, [16, 7, 44, 44], "", "core round") + box(k, [68, 7, 44, 44], "", "core round") : box(k, [51, 6, 44, 44], "", "core round") + box(k, [99, 6, 44, 44], "", "core round")) + extra;
+const face = (k, c, out, two) => { const s = k === "pc" ? (two ? 36 : 50) : (two ? 22 : 26); return `<span style="width:${s}px;height:${s}px;flex:none;border-radius:50%;background:#dfe5ee;border:${s * .08}px solid ${c};opacity:${out ? .4 : 1}">${svg("0 0 100 100", `<circle cx="50" cy="42" r="20" fill="#7a8499"/><path d="M16 96a34 30 0 0 1 68 0z" fill="#7a8499"/>${out ? `<path d="M10 10 90 90" stroke="#141822" stroke-width="14"/>` : ""}`)}</span>`; };
+function score(k, a, b, time, o = {}) {
+  const n = (v, c) => `<b style="color:${c};font-size:${k === "pc" ? 48 : 28}px;line-height:1">${v}</b>`;
+  const l = face(k, MINE, 0, o.two) + (o.two ? face(k, MINE, 1, 1) : ""), r = (o.two ? face(k, ENEMY, 0, 1) : "") + face(k, ENEMY, 0, o.two);
+  return box(k, "score", `<div class="row btw" style="height:100%;padding:0 ${k === "pc" ? 10 : 6}px"><span class="row g1">${l}${n(a, MINE)}</span>
+    <span class="nw" style="font-size:${o.sudden ? (k === "pc" ? 22 : 14) : (k === "pc" ? 40 : 23)}px;color:var(--${o.sudden ? "sudden" : "text"})">${time}</span><span class="row g1">${n(b, ENEMY)}${r}</span></div>`,
+    "panel", "점수 띠", "a").replace('style="left', `style="${o.sudden ? "box-shadow:0 0 0 2px var(--sudden);" : ""}left`);
+}
+function ability(kind, name, key, cd, d) { // cd: 남은 비율, 남은 초
+  return `<i class="ic">${svg("0 0 100 100", ICON[kind])}</i>${cd ? `<i class="cover" style="height:${cd[0] * 100}%"></i>${cd[1] ? `<b class="sec edge" style="font-size:${d}px">${cd[1]}</b>` : ""}` : ""}
+  ${key ? `<span class="key" style="font-size:18px">${key}</span>` : ""}<span class="nm" style="font-size:${key ? 18 : 13}px">${name}</span>`;
+}
+function fightControls(k, o = {}) {
+  if (k === "pc") return box(k, "status", `<div class="row btw" style="height:100%">
+    ${[["disc", o.out ? "나가 있음" : "원반", "클릭", o.out ? [1] : 0], ["parry", "받아치기", "F", o.parry], ["dash", "대시", "Q", o.dash]].map((a, i) => `<div class="abil keyed" style="width:97px;height:97px;border-radius:17px"${mark(["상태 칸: 원반", "상태 칸: 받아치기", "상태 칸: 대시"][i], "a")}>${ability(a[0], a[1], a[2], a[3], 38)}</div>`).join("")}</div>`);
+  const t = touchLayout(DEV.phone);
+  return box(k, t.disc, ability("disc", o.out ? "나가 있음" : "던지기", "", o.out ? [1] : 0), "abil round", "버튼: 던지기", "ta") + box(k, t.parry, ability("parry", "받아치기", "", o.parry, 30), "abil round", "버튼: 받아치기 (가장 큼)", "ta")
+    + box(k, t.dash, ability("dash", "대시", "", o.dash, 26), "abil round", "버튼: 대시", "ta") + box(k, t.jump, "기본 점프", "core round", "기본 점프 (Roblox)", "ta") + box(k, [73, 238, 110, 110], "이동 스틱<br>(누를 때 뜬다)", "core round");
+}
+const cross = k => box(k, "crosshair", `<svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1.5"/><circle cx="9" cy="9" r="2" fill="#fff"/></svg>`, "", "조준점", "a");
+const guide = k => { const { w, h } = DEV[k]; return `<div class="guide" style="left:${w * .2}px;top:${h * .2}px;width:${w * .6}px;height:${h * .6}px"></div>`; };
+
+/* ================= 화면 ================= */
+const hud = (k, o) => arena(k, { fight: 1, two: o.two, out: o.out }) + (o.two ? "" : guide(k)) + core(k) + score(k, o.a, o.b, o.time, o) + cross(k) + fightControls(k, o)
+  + (o.note ? box(k, "notice", `<span class="t4 edge nw">${o.note}</span>`, "row mid", "알림 한 줄 (2초)") : "");
+function round(k, win) {
+  return arena(k, { burst: 1, dim: .38 }) + core(k) + score(k, win ? 3 : 2, 2 + (win ? 0 : 1), "14")
+    + box(k, "word", `<b class="edge nw" style="font-size:${k === "pc" ? 76 : 46}px;line-height:1;color:var(--${win ? "win" : "lose"})">라운드 ${win ? "승리" : "패배"}</b>`, "row mid", "결과 글씨")
+    + box(k, "koLine", `<span class="panel row padx g1 nw" style="height:100%;font-size:${k === "pc" ? 28 : 17}px"><i class="dot" style="background:var(--r${win ? 3 : 4})"></i><span>KO 이펙트: ${win ? "색종이 폭죽" : "종이학 떼"}</span></span>`, "row mid", "KO 이펙트 한 줄");
+}
+function result(k, win) {
+  const rows = win ? [["라운드 승 5", "+20"], ["매치 참가", "+5"], ["매치 승", "+20"], ["3연승", "+15"]] : [["라운드 승 3", "+12"], ["매치 참가", "+5"], ["매치 승", "–"], ["연승", "–"]];
+  const line = (a, b, dim) => `<div class="row btw t4" style="${dim ? "color:#8f9ab0;font-weight:600" : ""}"><span>${a}</span><span>${b}</span></div>`;
+  return arena(k, { dim: .25, win: win ? 1 : -1 }) + core(k)
+    + box(k, "title", `<b class="edge" style="font-size:${k === "pc" ? 88 : 46}px;line-height:1;color:var(--${win ? "win" : "lose"})">${win ? "승리" : "패배"}</b>`, "row mid", "승패 글씨")
+    + box(k, "final", `<span class="t2 edge"><span style="color:${MINE}">${win ? 5 : 3}</span> : <span style="color:${ENEMY}">${win ? 3 : 5}</span></span>`, "row mid", "매치 점수")
+    + box(k, "plate", `<div class="row g2" style="height:100%"><div style="height:100%;aspect-ratio:1">${discPic(win ? DISCS[1] : DISCS[11])}</div><div class="col g1 fill">
+        <div class="row g1 nw"><b class="t3">${win ? "나" : "상대 이름"}</b><span class="t5 sub">칭호: ${win ? "새내기" : "벽타기 장인"}</span></div>
+        <div class="t4 nw row g1"><span class="sub">원반</span>${win ? "벌집" : "용암 껍질"} ${rar(win ? 1 : 4)}</div><div class="t4 nw row g1"><span class="sub">KO</span>${win ? "색종이 폭죽" : "종이학 떼"} ${rar(win ? 3 : 4)}</div></div></div>`, "panel pad", "승자 이름표 (스킨, KO 이펙트)")
+    + box(k, "rewards", `<div class="col btw" style="height:100%"><div class="t3">이번 판 코인</div>${rows.map(r => line(...r)).join("")}${line("코인 2배 패스", "+0", 1)}
+        <div class="row btw" style="border-top:2px solid var(--line);padding-top:${k === "pc" ? 14 : 6}px"><span class="t3">합계</span>${coin(win ? "+60" : "+17", "t3")}</div>
+        <div class="col g1"><div class="row btw t5"><span>레벨 7</span><span class="sub">${win ? "+45" : "+25"} 경험치 · 레벨 8에 원반 "나이테"</span></div><div class="meter"${mark("레벨 막대")}><i style="width:${win ? 72 : 63}%"></i></div></div>
+        <div class="row g2"><div class="btn fill"${mark("재대결 버튼", "t")}>재대결 ${win ? "1/2" : "0/2"}</div><div class="btn second fill"${mark("로비로 버튼", "t")}>로비로</div></div></div>`, "panel pad", "코인 내역 칸");
+}
+const SIGNS = [["1v1", "0/2", "올라서면 시작", "#fff"], ["2v2", "3/4", "1명 더", MINE], ["봇과 결투", "0/1", "쉬움 · 보통 · 어려움", "#69d08a"], ["1v1", "3 : 2", "결투 중", "#9aa3b2"]];
+const sign = (s, w) => `<div class="sign" style="--c:${s[3]};width:${w}px"><div style="font-size:44px;line-height:1.15" class="nw">${s[0]}</div><div style="font-size:34px;line-height:1.2">${s[1]}</div><div class="sub nw" style="font-size:21px">${s[2]}</div></div>`;
+const scaled = (x, y, s, html) => `<div style="position:absolute;left:${x}px;top:${y}px;transform:scale(${s});transform-origin:0 0">${html}</div>`;
+function lobbyHud(k, o = {}) {
+  const pc = k === "pc", { w, h } = DEV[k], q = [["받아치기 10번", 6, 10], ["튕겨서 맞히기 3번", 1, 3], ["3판 이기기", 3, 3]], ss = pc ? .72 : .3;
+  return lobby(k) + scaled(w * (pc ? .65 : .7), h * (pc ? .12 : .14), pc ? .25 : .12, board())
+    + [[.33, .62, 1], [.5, .57, 0], [.67, .62, 2]].map(([x, y, i]) => scaled(w * x - 150 * ss, h * y - 260 * ss, ss, sign(SIGNS[i], 300))).join("")
+    + core(k, pc ? box(k, [16, 64, 470, 280], "기본 채팅 창", "core") + box(k, [1690, 64, 214, 330], "기본 플레이어 목록", "core") : box(k, touchLayout(DEV.phone).jump, "기본 점프", "core round") + box(k, [73, 238, 110, 110], "이동 스틱", "core round"))
+    + box(k, "level", `<span class="t4 nw">레벨 7</span><div class="meter fill"><i style="width:72%"></i></div>`, "panel row padx g1", "레벨")
+    + box(k, "coins", coin("1,240"), "panel row mid", "코인")
+    + box(k, "shopBtn", `<div class="btn second bar">${icon("shop")}상점</div>`, "", "상점 버튼", "t") + box(k, "setBtn", `<div class="btn second bar">${icon("gear")}</div>`, "", "설정 버튼", "t")
+    + box(k, "quests", `<div class="col btw" style="height:100%"><span class="t5 sub">일일 과제</span>${q.map(a => `<div class="col" style="gap:3px"><div class="row btw t5 nw"><span>${a[0]}</span><span class="${a[1] === a[2] ? "" : "sub"}">${a[1] === a[2] ? "완료" : a[1] + "/" + a[2]}</span></div><div class="meter" style="height:${pc ? 8 : 4}px"><i style="width:${a[1] / a[2] * 100}%"></i></div></div>`).join("")}</div>`, `panel ${pc ? "pad" : ""}" data-pad="`, "일일 과제 3개")
+    + (o.wait ? box(k, "queue", `<span class="t4 nw fill" style="padding-left:${pc ? 18 : 10}px">상대 찾는 중 · 1v1 · ${o.wait}</span><div class="btn second" style="height:100%"${mark("취소 버튼", "t")}>취소</div>`, "panel row", "대기 띠") : "")
+    + (o.ask ? box(k, "botAsk", `<span class="t4 nw fill">봇으로 채울까?</span><div class="btn"${mark("봇으로 채우기 버튼", "t")}>봇과 하기</div><div class="btn second"${mark("더 기다리기 버튼", "t")}>더 기다리기</div>`, "panel row padx g1", "봇 채우기 띠 (15초 뒤)") : "")
+    + (o.toast ? box(k, "toast", `<span class="toast t4 nw">${o.toast}</span>`, "row mid", "토스트 (2초)") : "");
+}
+const state = s => s === "on" ? `<span style="color:var(--win)">낌</span>` : s === "own" ? `<span class="sub">가짐</span>` : typeof s === "number" ? coin(s.toLocaleString("en-US"), "t5") : `<span class="sub">${s}</span>`;
+const itemCard = (d, pic, sel, m = "") => `<div class="item ${sel ? "sel" : ""}" style="--rc:var(--r${d[1]})"${m}><div class="pic">${pic(d)}</div><div class="txt nw"><div class="t5">${d[0]}</div><div class="t5">${state(d[2])}</div></div></div>`;
+function shop(k, o) {
+  const pc = k === "pc", tabs = ["원반 스킨", "궤적", "KO 이펙트", "코인·패스"], sel = o.items && o.items[o.sel];
+  const tabRow = tabs.map((t, i) => `<div class="tab ${i === o.tab ? "on" : ""}"${i === o.tab ? mark("탭 하나", "t") : ""}>${t}</div>`).join("");
+  const right = `${coin("1,240", "t3")}<div class="btn second" style="padding:0 ${pc ? 16 : 12}px"${mark("닫기 버튼", "t")}>${icon("x")}</div>`;
+  const head = pc ? `<div class="row btw padx" style="height:76px;padding-left:28px"><b class="t2">상점</b><div class="row g2">${right}</div></div><div class="row padx" style="border-bottom:2px solid var(--line)">${tabRow}</div>`
+    : `<div class="row btw" style="height:50px;padding:0 4px;border-bottom:2px solid var(--line)"><div class="row">${tabRow}</div><div class="row g2">${right}</div></div>`;
+  let body;
+  if (o.items) {
+    const short = typeof sel[2] === "number" && sel[2] > 1240, ch = pc ? 192 : 98;
+    body = `<div class="row fill g2" style="align-items:stretch;padding:${pc ? 20 : 9}px"><div class="fill" style="overflow:hidden;padding:3px"${mark("아이템 칸 (세로 스크롤)")}><div class="cells" style="grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:${ch}px;gap:${pc ? 16 : 8}px">${o.items.map((d, i) => itemCard(d, o.pic, i === o.sel, i === 1 ? mark("아이템 카드 하나", "t") : "")).join("")}</div></div>
+      <div class="col btw" style="width:${pc ? 400 : 226}px"${mark("크게 보기 칸")}><div class="show fill" style="padding:${pc ? 24 : 6}px"${mark("돌려 보는 미리보기")}>${o.pic(sel)}</div>
+      <div class="row btw nw" style="margin:${pc ? "16px 0 6px" : "6px 0 2px"}"><b class="t3">${sel[0]}</b>${rar(sel[1])}</div>
+      <div class="row btw nw t5" style="margin-bottom:${pc ? 14 : 5}px">${short ? `<span style="color:var(--lose)">${(sel[2] - 1240).toLocaleString("en-US")} 코인 모자람</span>` : `<span class="sub">산 뒤 ${(1240 - sel[2]).toLocaleString("en-US")} 남음</span>`}</div>
+      <div class="col g1"><div class="btn ${short ? "off" : ""}"${mark("사기/끼기 버튼", "t")}>${icon("coin")}${sel[2].toLocaleString("en-US")} ${short ? "모자람" : "사기"}</div>${short && pc ? `<div class="btn off"${mark("코인 묶음 줄 (모자랄 때)", "t")}>코인 묶음 · 준비 중</div>` : ""}</div></div></div>`;
+  } else {
+    body = `<div class="cells fill" style="grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:1fr 1fr;padding:${pc ? 24 : 9}px;gap:${pc ? 20 : 8}px">${PRODUCTS.map((p, i) => `<div class="col btw" style="background:var(--card);border-radius:${pc ? 14 : 9}px;padding:${pc ? 22 : 9}px;min-width:0"${i ? "" : mark("상품 칸 하나")}>
+      <div class="col" style="gap:3px"><div class="row g1 t3 nw">${icon(p[3] ? "disc" : "coin")}${p[0]}</div><span class="t5 sub">${p[1]}</span></div>
+      <div class="row btw g1"><span class="t5 sub nw">${p[2]}</span><div class="btn off"${i ? "" : mark("준비 중 버튼", "t")}>준비 중</div></div></div>`).join("")}</div>`;
+  }
+  return lobby(k) + `<div class="scene" style="background:rgba(20,24,34,.55)"></div>` + core(k) + box(k, "shop", head + body, "window", "상점 창");
+}
+/* 전광판 앞면: SurfaceGui 1600x900 */
+function board() {
+  const pick = [[DISCS[9], discPic, "원반 스킨"], [KOS[1], koPic, "KO 이펙트"], [DISCS[5], discPic, "원반 스킨"]];
+  return `<div style="width:1600px;height:900px;background:#141822;border:16px solid #3a4459;border-radius:28px;padding:44px 52px;display:flex;flex-direction:column;gap:32px;color:#fff;--u:2.1">
+  <div class="row btw nw"><b style="font-size:92px;line-height:1.1">오늘의 상점</b><span class="sub" style="font-size:44px">5시간 12분 뒤 새로 고침</span></div>
+  <div class="cells fill" style="grid-template-columns:repeat(3,minmax(0,1fr));gap:34px">${pick.map(([d, f, t]) => `<div class="item" style="--rc:var(--r${d[1]})"><div class="pic" style="padding:28px">${f(d)}</div><div style="padding:0 28px 22px" class="nw"><div style="font-size:52px">${d[0]}</div><div class="row btw" style="font-size:38px"><span class="sub">${t}</span><span class="chip">${svg("0 0 100 100", ICON.coin, "ico")}${d[2]}</span></div></div></div>`).join("")}</div></div>`;
+}
+const boardView = k => { const { w, h } = DEV[k], s = w * (k === "pc" ? .5 : .46) / 1600; return lobby(k, true) + scaled((w - 1600 * s) / 2, h * .08, s, board()); };
+
+/* ================= 섹션 ================= */
+const cut = (title, fn) => ({ title, fn });
+const SECTIONS = [
+  { id: "s1", h: "1. 매치 HUD (싸우는 중)", hud: true,
+    cuts: [cut("평소: 1v1. 받아치기를 헛쳐서 0.9초 기다리는 중. 가운데 점선 네모는 비워 두는 60% 칸 (화면에는 없다)", k => hud(k, { a: 2, b: 1, time: "18", parry: [.6, "0.9"] })),
+      cut("서든데스 + 매치 포인트: 2v2. 한 명이 빠졌고, 내 원반은 나가 있고, 대시는 2.1초 남음", k => hud(k, { a: 4, b: 3, time: "서든데스", sudden: 1, two: 1, out: 1, dash: [.7, "2.1"], note: "원반이 더 빨라지고 더 많이 튕긴다" }))],
+    notes: ["임시 HUD에서 바꾼 것: 폰 점수 띠를 142×28px에서 220×40px로 키웠다. 점수 양 끝에 얼굴을 넣었다 (2v2에서는 둘씩, KO된 사람은 흐리게 빗금).",
+      "서든데스는 시간 자리에 글자, 띠에 노란 테두리, 바로 밑에 설명 한 줄을 2초. 같은 줄에 \"매치 포인트\"도 2초 띄운다.",
+      "PC의 상태 3칸과 폰의 버튼 자리는 M2 그대로다. 폰에서는 상태 칸이 없고 버튼이 재사용 대기를 보여 준다. 원반이 나가 있으면 초 없이 어두워지고 \"나가 있음\"이 된다.",
+      "카운트다운 숫자는 가운데에 3초만 뜨고 사라진다 (임시 HUD 그대로, 높이 10%).",
+      "상점 버튼, 코인, 과제는 싸우는 동안 하나도 없다. Roblox 기본 플레이어 목록도 매치 동안 끈다.",
+      "태블릿 1024×768: 점수 띠 270×54px, 버튼은 받아치기 108px, 나머지 92px. 터치면 버튼, 키보드가 붙어 있으면 상태 3칸이 나온다."] },
+  { id: "s2", h: "2. 라운드 결과",
+    cuts: [cut("졌을 때: 상대의 KO 이펙트가 내 자리에서 터지고 그 이름이 보인다", k => round(k, false)), cut("이겼을 때: 내 KO 이펙트 이름이 보인다", k => round(k, true))],
+    notes: ["순서: KO 장면 1초 그대로 → 결과 2초 → 카운트다운 3초. 점수 띠의 숫자는 결과 글씨가 뜨고 0.5초 뒤에 바뀐다.",
+      "KO 이펙트 줄에 어두운 바탕과 등급 색 점을 넣었다. 폭죽 위에서도 읽힌다. 폰 글자는 임시 HUD의 약 15px 칸에서 17px 글자, 34px 칸으로 키웠다.",
+      "이 줄은 보기만 한다. 누를 수 없고 상점으로 이어지지 않는다. 무승부와 기권이면 줄이 없다.",
+      "뒤 화면은 38%만 어둡게 해서 터지는 이펙트가 계속 보인다. 싸움 버튼과 상태 칸, 조준점은 숨긴다.",
+      "태블릿: 글씨 칸 너비 36%, KO 줄은 420×40px."] },
+  { id: "s3", h: "3. 매치 결과 (승리 화면)",
+    cuts: [cut("이겼을 때", k => result(k, true)), cut("졌을 때: 승자 자리에 상대가 서고, 상대의 스킨과 KO 이펙트 이름이 보인다", k => result(k, false))],
+    notes: ["왼쪽은 승자 자리다. 캐릭터는 3D로 경기장에 서고, 카메라를 옮겨 화면의 왼쪽 30% 지점에 오게 한다. 승자는 4초 이상 보인다.",
+      "오른쪽 코인 칸은 1.5초 뒤에 들어온다. 그 전에는 승자만 보인다. 줄은 위에서부터 하나씩 올라간다. 값은 M4에서 채운다.",
+      "\"코인 2배 패스 +0\"은 흐린 글자 한 줄이고 누를 수 없다. 패스가 있으면 다른 줄과 같은 밝기로 더해진 값이 나온다.",
+      "버튼은 재대결(동의한 인원 표시)과 로비로 둘뿐이다. 구매 창을 띄우는 버튼은 없다.",
+      "태블릿: 코인 칸 너비 40%, 이름표는 왼쪽 아래 그대로. 세로가 남는 만큼 승자를 크게 잡는다."] },
+  { id: "s4", h: "4. 로비 HUD",
+    cuts: [cut("평소", k => lobbyHud(k, { toast: "과제 완료: 3판 이기기 · 코인 +50" })), cut("1v1 패드에 혼자 서 있을 때. 15초가 지나면 봇을 채울지 띠로 묻는다", k => lobbyHud(k, { wait: "0:16", ask: 1 }))],
+    extra: () => `<h3>결투 패드 표지 (패드 위에 뜨는 BillboardGui, 가까이서 본 모양)</h3><div class="stage kit" style="background:#77818f"><div class="wrap">${SIGNS.map(s => sign(s, 300)).join("")}</div></div>
+      <p style="margin-top:8px">왼쪽부터 비었을 때, 사람이 차는 중, 봇 패드, 이미 싸우는 중(점수를 보여 준다). 아래 띠 색: 비었으면 흰색, 차는 중이면 내 팀 색, 봇은 초록, 싸우는 중이면 회색. 크기는 가로 10 × 세로 5 스터드 안팎으로 시작하고, 60스터드보다 멀면 셋째 줄을 숨긴다. 봇 난이도는 패드에 올라선 뒤 고른다.</p>`,
+    notes: ["맨 윗줄 하나에 다 넣었다: 왼쪽에 레벨과 코인, 가운데에 대기 띠, 오른쪽에 상점과 설정. 채팅 창과 플레이어 목록은 그 아래라 겹치지 않는다.",
+      "일일 과제는 왼쪽, PC에서는 채팅 창 밑이다. 폰에서 채팅을 열면 과제를 잠깐 숨긴다. 보기만 하는 칸이라 터치는 그대로 통과시킨다.",
+      "대기 띠가 떠 있어도 계속 움직일 수 있다. 취소를 누르거나 패드에서 내려오면 끝난다.",
+      "친구 초대, 리더보드, 조작 안내는 설정 버튼 안에 넣어 버튼 수를 늘리지 않는다.",
+      "상점 버튼에는 숫자나 점을 붙이지 않는다. 계획서 8.3의 8번은 첫 5분에 상점 버튼에 표시를 두자고 했는데, 여기서는 넣지 않았다.",
+      "태블릿: 폰과 같은 배치. 과제 칸 262×150px, 윗줄 버튼 높이 44px."] },
+  { id: "s5", h: "5. 상점 창",
+    cuts: [cut("원반 스킨 탭: 살 수 있는 것을 골랐을 때", k => shop(k, { tab: 0, items: DISCS, pic: discPic, sel: 5 })),
+      cut("KO 이펙트 탭: 코인이 모자랄 때", k => shop(k, { tab: 2, items: KOS, pic: koPic, sel: 5 })), cut("코인·패스 탭: 상품 id가 0이라 전부 준비 중", k => shop(k, { tab: 3 }))],
+    notes: ["로비의 상점 버튼이나 키오스크에서 플레이어가 열 때만 열린다. 매치가 시작되면 저절로 닫힌다.",
+      "폰은 두 줄이 다 보이고 셋째 줄이 조금 걸쳐서 더 있다는 것을 알린다.",
+      "카드에는 미리보기, 이름, 가격이나 상태(가짐, 낌, 레벨 보상)만 둔다. 등급은 아래 색 띠로, 등급 이름은 크게 보기에 글자로도 적는다.",
+      "버튼은 하나이고 상태에 따라 글자가 바뀐다: 사기 → 끼기 → 낌. 모자라면 회색 \"모자람\"이 되고 그 위에 모자란 수가 나온다. 눌러도 구매 창이 뜨지 않는다.",
+      "코인이 모자랄 때의 코인 묶음 줄은 PC에만 보인다. 폰은 자리가 없어 넣지 않고 코인·패스 탭이 대신한다. 상품 id가 들어오면 이 줄은 코인·패스 탭으로 옮겨 주기만 한다.",
+      "꾸미기의 테두리 색은 상점에서도 내 팀 색으로 보인다. 스킨이 테두리를 바꾸지 못한다는 것을 그대로 보여 준다.",
+      "태블릿: 창 900×600px, 카드 3열, 오른쪽 크게 보기 300px."] },
+  { id: "s6", h: "6. 로비 전광판 \"오늘의 상점\"", noTable: true,
+    cuts: [cut("전광판 앞에 섰을 때 (화면 너비의 절반쯤을 차지하는 거리)", boardView)],
+    extra: () => `<h3>앞면 (SurfaceGui 1600×900, 판 크기 가로 16 × 세로 9 스터드, 스터드당 100px)</h3><div class="frame" data-w="1600" data-h="900" style="max-width:900px"><div class="stage" style="width:1600px;height:900px">${board()}</div></div>
+      <div class="scroll"><table><tr><th>요소</th><th>판 대비 위치</th><th>판 대비 크기</th><th>글자 높이</th><th>폰에서 (판 너비가 화면의 46%일 때)</th></tr>
+      <tr><td>제목 "오늘의 상점"</td><td>4%, 7%</td><td>32 × 11%</td><td>92px</td><td>22px</td></tr><tr><td>새로 고침까지 남은 시간</td><td>66%, 9%</td><td>30 × 6%</td><td>44px</td><td>11px (가까이 가면 읽힌다)</td></tr>
+      <tr><td>아이템 칸 (3개)</td><td>4%, 22%</td><td>각 29 × 71%</td><td>이름 52px, 가격 38px</td><td>이름 13px, 가격 9px</td></tr></table></div>`,
+    notes: ["남은 시간은 진열이 바뀌는 때를 알릴 뿐이다. 할인도 아니고, 빠진 아이템도 상점 창에서 같은 값으로 늘 살 수 있다. 그래서 작고 회색으로 둔다.",
+      "판에는 누르는 버튼이 없다. 사려면 옆의 상점 키오스크로 간다.",
+      "계획서 8.3에는 전광판이 4칸으로 적혀 있다. 여기서는 멀리서도 읽히게 3칸으로 잡았다.",
+      "태블릿과 PC에서 달라지는 것은 없다. 3D 판이라 거리로만 크기가 바뀐다."] },
+  { id: "s7", h: "7. UI 키트", kit: true, cuts: [], notes: [] },
+];
+
+function kit() {
+  const sw = (n, c, t) => `<div class="sw"><i style="background:${c}"></i>${n}<br><span class="sub">${t || c}</span></div>`;
+  const type = (n, px, use) => `<tr><td>${n}</td><td>${px}px</td><td>${Math.round(px * .75)}px</td><td>${(px * .64).toFixed(0)}px</td><td>${use}</td></tr>`;
+  return `<div class="stage kit"><h3>색</h3><div class="wrap">
+  ${sw("바탕", "#141822", "#141822 투명도 0.35")}${sw("카드", "#232a3a")}${sw("선", "#3a4459")}${sw("글자", "#ffffff")}${sw("보조 글자", "#b9c3d6")}${sw("누르는 중", "#96d7f5")}</div><div class="wrap" style="margin-top:12px">
+  ${sw("내 팀", "#40c8ff")}${sw("상대 팀", "#ff7830")}${sw("위험 경고", "#ff3c5a")}${sw("서든데스", "#ffcd50")}${sw("승리", "#5fe678")}${sw("패배, 모자람", "#ff5555")}${sw("코인", "#ffd75e")}</div><div class="wrap" style="margin-top:12px">
+  ${RARITY.map((r, i) => sw("등급: " + r, ["#9aa3b2", "#dfe5ee", "#69d08a", "#6c93ff", "#bb7dff", "#ffa928"][i])).join("")}</div>
+  <h3>글자 (Builder Sans ExtraBold)</h3><div class="wrap"><span class="t1">큰 글씨</span><span class="t2">제목 36</span><span class="t3">강조 28</span><span class="t4">본문 23</span><span class="t5">보조 20</span></div>
+  <h3>버튼</h3><div class="wrap"><div class="btn">주 버튼</div><div class="btn second">보조 버튼</div><div class="btn" style="background:var(--press)">누르는 중</div><div class="btn off">비활성</div><div class="btn off">준비 중</div><div class="btn">${icon("coin")}400 사기</div><div class="btn">끼기</div><div class="btn off">낌</div><div class="btn off">${icon("coin")}3,500 모자람</div></div>
+  <h3>꾸미기 카드 (등급 6단계와 상태)</h3><div class="wrap" style="align-items:stretch">${[DISCS[0], DISCS[1], DISCS[7], DISCS[8], DISCS[11]].map((d, i) => `<div style="width:190px;height:192px;display:grid">${itemCard(d, discPic, i === 3)}</div>`).join("")}<div style="width:190px;height:192px;display:grid">${itemCard(KOS[5], koPic)}</div></div>
+  <h3>창과 탭</h3><div class="window" style="width:640px"><div class="row btw padx" style="height:76px;padding-left:28px"><b class="t2">창 제목</b><div class="btn second" style="padding:0 16px">${icon("x")}</div></div><div class="row padx" style="border-bottom:2px solid var(--line)"><div class="tab on">고른 탭</div><div class="tab">다른 탭</div><div class="tab">다른 탭</div></div><div class="pad t4 sub">내용 자리. 창 바탕은 투명도 0.05.</div></div>
+  <h3>막대, 재화, 상태 칸, 토스트</h3><div class="wrap" style="align-items:center"><div class="meter" style="width:260px"><i style="width:60%"></i></div><div class="panel row padx" style="height:46px">${coin("1,240")}</div>
+  ${[["disc", "원반", "클릭", 0], ["parry", "받아치기", "F", [.6, "0.9"]], ["dash", "대시", "Q", 0]].map(a => `<div class="abil keyed" style="width:97px;height:97px;border-radius:17px">${ability(a[0], a[1], a[2], a[3], 38)}</div>`).join("")}<span class="toast t4">샀다: 소용돌이 사탕</span></div></div>
+  <div class="scroll"><table><tr><th>글자 단계</th><th>PC</th><th>태블릿</th><th>폰</th><th>쓰는 곳</th></tr>${type("큰 글씨", 72, "승패, 라운드 결과 (폰은 46px)")}${type("제목", 36, "창 제목, 매치 점수")}${type("강조", 28, "아이템 이름, 합계, KO 이펙트 줄")}${type("본문", 23, "내역, 버튼(25), 탭(24)")}${type("보조", 20, "카드 글자, 과제. 이보다 작은 것은 PC 상태 칸의 이름과 키(18px)뿐이다")}</table></div>
+  <div class="scroll"><table><tr><th>부품</th><th>PC 크기</th><th>폰 크기</th><th>규칙</th></tr><tr><td>버튼</td><td>높이 56px</td><td>높이 44px</td><td>모서리 14, 좌우 여백 22. 한 화면에 주 버튼은 하나</td></tr><tr><td>탭</td><td>높이 54px</td><td>높이 44px</td><td>고른 탭은 흰 글자와 아래 줄 3px</td></tr><tr><td>카드</td><td>모서리 14, 아래 띠 7</td><td>모서리 9, 아래 띠 4</td><td>고르면 흰 테두리 3px</td></tr><tr><td>창</td><td>모서리 22, 선 2</td><td>모서리 14, 선 2</td><td>뒤를 55% 어둡게. 한 번에 하나만</td></tr><tr><td>막대</td><td>높이 16px (과제 8px)</td><td>높이 10px (과제 4px)</td><td>채움색은 누르는 중 색과 같다</td></tr><tr><td>토스트</td><td>아래에서 11%</td><td>아래에서 7%</td><td>2초. 싸우는 동안에는 띄우지 않는다</td></tr></table></div>
+  <ul><li>팀 색과 경고색은 싸움에서 뜻이 있는 색이라 버튼과 장식에 쓰지 않는다. 주 버튼이 흰색인 까닭이다.</li><li>전설 등급과 코인은 색이 비슷해서, 코인에는 늘 동전 그림을 붙이고 등급에는 글자를 같이 적는다.</li><li>아이콘은 지금처럼 둥근 도형으로 그린다. 이미지 에셋이 필요 없다.</li></ul>`;
+}
+
+/* ================= 그리기와 재기 ================= */
+const frame = (k, html) => `<figure><figcaption>${DEV[k].label}</figcaption><div class="frame ${k}" data-w="${DEV[k].w}" data-h="${DEV[k].h}"><div class="stage ${k}" data-k="${k}" style="--u:${DEV[k].u};width:${DEV[k].w}px;height:${DEV[k].h}px">${html}</div></div></figure>`;
+document.getElementById("screens").innerHTML = SECTIONS.map(s => `<section id="${s.id}"><h2>${s.h}</h2>${s.kit ? kit() : s.cuts.map(c => `<h3>${c.title}</h3><div class="pair">${frame("phone", c.fn("phone"))}${frame("pc", c.fn("pc"))}</div>`).join("")}
+  ${s.extra ? s.extra() : ""}${s.notes.length ? `<h3>정한 것</h3><ul>${s.notes.map(n => `<li>${n}</li>`).join("")}</ul>` : ""}${s.kit || s.noTable ? "" : `<h3>크기 표</h3><div class="scroll"><table class="sizes"></table></div>`}${s.hud ? `<div class="sum" id="area"></div>` : ""}</section>`).join("");
+document.querySelectorAll("[data-pad]").forEach(e => { e.style.padding = e.closest(".phone") ? "7px 9px" : ""; });
+
+function fit() {
+  document.querySelectorAll(".frame").forEach(f => {
+    const w = +f.dataset.w, h = +f.dataset.h, big = f.classList.contains("big");
+    const s = big ? Math.min(innerWidth / w, innerHeight / h) : f.clientWidth / w;
+    f.style.width = big ? w * s + "px" : ""; f.style.height = h * s + "px";
+    f.firstElementChild.style.transform = `scale(${s})`;
+  });
+}
+const p1 = v => (Math.round(v * 10) / 10).toString();
+function measure(section) {
+  const found = new Map();
+  section.querySelectorAll(".stage[data-k]").forEach(st => {
+    const k = st.dataset.k, d = DEV[k], sr = st.getBoundingClientRect(), s = sr.width / d.w;
+    st.querySelectorAll("[data-m]").forEach(e => {
+      const n = e.dataset.m, r = e.getBoundingClientRect(), o = found.get(n) || {};
+      if (!o[k]) o[k] = [(r.left - sr.left) / s, (r.top - sr.top) / s, r.width / s, r.height / s];
+      o.t = "t" in e.dataset; o.a = "a" in e.dataset; o.round = e.classList.contains("round"); found.set(n, o);
+    });
+  });
+  return found;
+}
+function tables() {
+  SECTIONS.forEach(sec => {
+    const el = document.getElementById(sec.id), t = el.querySelector(".sizes"); if (!t) return;
+    const m = measure(el), S = DEV.phone.safe, W = DEV.phone.w - S[0] - S[2], H = DEV.phone.h - S[3];
+    const pct = (r, d) => r ? `${p1(r[0] / d.w * 100)}, ${p1(r[1] / d.h * 100)} / ${p1(r[2] / d.w * 100)} × ${p1(r[3] / d.h * 100)}` : "없음", px = r => r ? `${Math.round(r[2])} × ${Math.round(r[3])}` : "없음";
+    t.innerHTML = `<tr><th>요소</th><th>PC 위치 / 크기 (%)</th><th>PC px</th><th>폰 위치 / 크기 (%)</th><th>폰 px</th><th>폰 Scale (x, y / w × h)</th><th>터치 44px</th></tr>` + [...m].map(([n, o]) => {
+      const r = o.phone, ok = r && Math.min(r[2], r[3]) >= 43.9;
+      return `<tr><td>${n}</td><td>${pct(o.pc, DEV.pc)}</td><td>${px(o.pc)}</td><td>${pct(r, DEV.phone)}</td><td>${px(r)}</td><td>${r ? `${((r[0] - S[0]) / W).toFixed(3)}, ${(r[1] / H).toFixed(3)} / ${(r[2] / W).toFixed(3)} × ${(r[3] / H).toFixed(3)}` : "–"}</td><td class="${o.t && r && !ok ? "bad" : ""}">${!o.t ? "안 누름" : !r ? "폰에 없음" : ok ? "지킴" : "모자람"}</td></tr>`;
+    }).join("");
+    if (sec.hud) {
+      const area = (k, skip) => { let a = 0; m.forEach((o, n) => { const r = o[k]; if (o.a && r && !(skip && n.includes("Roblox"))) a += r[2] * r[3] * (o.round ? Math.PI / 4 : 1); }); return a / DEV[k].w / DEV[k].h * 100; };
+      const into = k => { const d = DEV[k]; let c = 0, N = 0; for (let x = .2; x < .8; x += .004) for (let y = .2; y < .8; y += .004) { N++; for (const [n, o] of m) { const r = o[k]; if (!o.a || !r || n === "조준점") continue; const u = (x * d.w - r[0]) / r[2], v = (y * d.h - r[1]) / r[3]; if (o.round ? (u - .5) ** 2 + (v - .5) ** 2 < .25 : u > 0 && u < 1 && v > 0 && v < 1) { c++; break; } } } return c / N * 100; };
+      document.getElementById("area").innerHTML = `<b>항상 떠 있는 것의 넓이 합 (한도 15%)</b><br>PC <b>${area("pc").toFixed(1)}%</b>: 점수 띠, 상태 3칸, 조준점.<br>폰 <b>${area("phone").toFixed(1)}%</b>: 점수 띠, 버튼 셋, 조준점, Roblox 기본 점프 버튼 (점프를 빼면 ${area("phone", 1).toFixed(1)}%).<br>가운데 60% 칸을 가리는 넓이: PC ${into("pc").toFixed(1)}%, 폰 ${into("phone").toFixed(1)}%. 폰은 받아치기와 대시가 엄지 자리에 있어서 칸의 오른쪽 아래 귀퉁이에 걸친다. 조준점은 뺐다.`;
+    }
+  });
+}
+document.querySelectorAll(".frame").forEach(f => f.addEventListener("click", () => {
+  const was = f.classList.contains("big"); document.querySelectorAll(".big").forEach(b => b.classList.remove("big"));
+  if (!was) f.classList.add("big"); fit();
+}));
+addEventListener("keydown", e => { if (e.key === "Escape") { document.querySelectorAll(".big").forEach(b => b.classList.remove("big")); fit(); } });
+addEventListener("resize", fit);
+fit(); tables();
+</script>
+</body>
+</html>
