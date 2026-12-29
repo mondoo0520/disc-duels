@@ -405,3 +405,119 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - M2에는 클라이언트가 꾸미기를 바꾸는 Remote가 없다. 디버그 훅 `SetEquip`만 있다. M4에서 가진 것인지 검사하는 Remote를 넣는다.
 - 카메라 모드(Classic)와 시프트 락 끄기는 `StarterPlayer` 속성으로 정해 둔다. 게임 스크립트는 그 속성을 쓸 수 없다.
 - 경기장 시작 자리는 뒷벽 안쪽 면에서 10스터드 이상 띄운다 (카메라 거리 11).
+
+## 14. M3 약속 (로비, 경기장, UI)
+
+화면의 기준은 `docs/mockups/m3-ui.html`이다. 완료 기준은 `PLAN.md` 6.3절의 M3 줄이다.
+
+### 14.1 파트와 경로
+
+| 파트 | 경로 | 순서 |
+|---|---|---|
+| A 시뮬레이션 | `ReplicatedStorage.Simulation.*`, `ServerStorage.Tests`의 자기 테스트 | 첫 묶음 |
+| W 월드 | `Workspace.Lobby`, `ServerStorage.Arenas.*`, `ServerStorage.Templates.*`, `Lighting` | 첫 묶음 |
+| C1 매치 UI | `Client.UI.Kit`(새로), `Client.UI.Hud`, `Client.UI.TouchButtons`, `Client.UI.MatchResult`(새로), `Client.Controllers.Camera`, `Client.Main` | 첫 묶음 |
+| B 서버 | `ServerScriptService.Server.*` | A가 끝난 뒤 |
+| C2 로비 UI | `Client.UI.LobbyHud`, `Client.UI.PadSigns`, `Client.UI.Boards`, `Client.UI.Shop`(껍데기) (모두 새로) | C1의 `Kit`이 생긴 뒤 |
+| 리드 | `ReplicatedStorage.Shared.*` | 먼저 |
+
+`Client.Main`은 C1이 고친다. C2의 모듈 이름(`LobbyHud`, `PadSigns`, `Boards`, `Shop`)을 시작 목록에 넣고 없으면 건너뛴다.
+
+### 14.2 모드와 2v2
+
+- 매치 Folder의 `Mode`: `"1v1"`, `"2v2"`, `"Practice"`.
+- 자리 1, 3이 팀 1이고 자리 2, 4가 팀 2다. 한 팀이 모두 KO되면 라운드가 끝난다. 같은 스텝에 양 팀이 모두 KO되면 무승부로 점수 없이 다음 라운드다.
+- 2v2에서 KO된 사람은 그 라운드가 끝날 때까지 제자리에서 못 움직이고 못 쓴다. 관전 카메라는 없다.
+- 빈 자리는 봇으로 채울 수 있다. 사람과 봇을 어떻게 섞어도 돈다.
+
+### 14.3 연습장 (`Mode = "Practice"`)
+
+- 로비의 연습 패드에 서면 혼자 쓰는 경기장(`Open`)이 복제되고 상대 자리에 연습 봇이 선다.
+- 점수, 제한 시간, 서든데스가 없다. KO되면 `Config.PracticeRevive` 뒤에 그 자리에서 되살아난다 (봇은 시작 자리로). `Phase`는 계속 `Round`다.
+- 연습 봇은 걷지 않고 `Config.PracticeThrowEvery`마다 느린 원반(`Config.PracticeDiscSpeed`)을 플레이어 쪽으로 던진다. 받아치기 연습용이다.
+- 나가기: 클라이언트가 `MatchRequest`로 `"Leave"`를 보내면 서버가 닫고 로비로 돌려보낸다.
+- 연습에서는 `onRoundEnded`, `onMatchEnded`가 불리지 않는다. 대신 `MatchService.onPracticeEvent(fn)`: 인자는 `{ player, kind }`, `kind`는 `"Hit"`(직선으로 맞힘), `"BounceHit"`(한 번 이상 튕겨 맞힘), `"Parry"`(받아치기 성공). M4의 초보 과제가 여기에 붙는다 (초보 과제 보상 150코인이 첫 스킨 구매로 이어진다. `PLAN.md` 8.3의 8번).
+
+### 14.4 결투 패드
+
+`Workspace.Lobby.Pads.<이름>` Model. 이름: `Duel1`~`Duel4`(1v1), `Team1`, `Team2`(2v2), `Bot1`, `Bot2`, `Practice`.
+
+- 파트: `SideA`, `SideB`(올라서는 판. 봇 패드와 연습 패드는 `SideA`만), `Sign`(표지가 붙는 자리).
+- W가 넣는 Attribute: `PadMode`(`"1v1"`, `"2v2"`, `"Bot"`, `"Practice"`), `PerSide`(1 또는 2), `BotLevel`(봇 패드만. `Bot1`은 1, `Bot2`는 3), `Label`(표지 글자).
+- B가 쓰는 Attribute: `CountA`, `CountB`, `State`(`"Idle"`, `"Waiting"`, `"Starting"`, `"Busy"`), `StartAtClock`(시작 예정 시각, `GetServerTimeNow` 기준), `OfferBots`(봇으로 채울지 물을 수 있으면 true).
+- 판 위에 서 있는 사람이 대기자다 (위치로 판정. `Touched`는 쓰지 않는다). 어느 쪽 판에 섰는지가 팀이다. 양쪽이 차면 `Config.PadStartDelay` 뒤에 시작한다. 그 사이에 누가 내려가면 취소한다.
+- 사람이 `Config.PadBotOfferAfter` 동안 기다렸는데 자리가 비어 있으면 `OfferBots`를 켠다. 대기자가 `PadRequest`로 `"FillBots"`를 보내면 빈 자리를 난이도 `Config.FillBotLevel` 봇으로 채워 시작한다.
+- 패드 하나는 한 번에 한 매치만 만든다. 매치가 시작되면 패드는 바로 다시 `Idle`이 된다.
+- 경기장은 `Enabled`가 false가 아닌 템플릿 중에서 무작위로 고른다. 재대결은 같은 경기장이다.
+
+### 14.5 리모트 (리드가 `Shared.Remotes`에 만든다)
+
+| 이름 | 방향 | 인자 | 서버 검사 |
+|---|---|---|---|
+| `PadRequest` | 클라이언트 → 서버 | `padName: string`, `action: "FillBots" \| "Leave"` | 타입, 패드가 있는지, 보낸 사람이 그 패드의 대기자인지, `OfferBots`가 켜져 있는지, 0.5초에 한 번 |
+| `MatchRequest` | 클라이언트 → 서버 | `action: "Rematch" \| "ToLobby" \| "Leave"` | 타입, 보낸 사람이 매치 참가자인지, 단계가 맞는지(`Rematch`와 `ToLobby`는 `Result`, `Leave`는 연습), 0.5초에 한 번 |
+| `MatchResult` | 서버 → 클라이언트 | 표 하나 (14.6) | |
+
+### 14.6 매치 끝 (승리 화면, 코인 내역, 재대결)
+
+- 마지막 라운드 뒤 단계는 `Result`다. 매치 Folder에 `Winner`, `ResultAtClock`, `ResultEndsAtClock`, `Rematch1`~`Rematch4`(누가 재대결을 눌렀는지)를 적는다.
+- `Result`의 처음 `Config.ResultShowcaseTime` 동안은 승자 보여주기다: 승자가 경기장에 서 있고 카메라가 승자를 잡는다. 승자의 원반 스킨, KO 이펙트, 이름이 크게 보인다 (`PLAN.md` 8.3의 3번). 그 뒤에 결과 창이 뜬다.
+- `Result`에 들어갈 때 서버가 사람 참가자마다 `MatchResult`를 보낸다:
+
+```lua
+{
+	matchName = "M1",
+	won = true, -- false for a loss or a draw
+	scores = { mine = 5, theirs = 3 },
+	lines = { { id = "RoundWins", count = 5, coins = 20 }, ... }, -- M3 sends an empty list
+	total = 0,
+	doubled = false, -- true when the double-coins pass applied
+	xp = { gain = 0, level = 1, inLevel = 0, toNext = 100 },
+}
+```
+
+- 줄의 id: `RoundWins`, `Played`, `Win`, `Streak`, `Double`. M3의 클라이언트는 줄이 비어 있으면 다섯 줄을 "–"로 그린다. `Double` 줄은 패스가 없으면 흐리게 보이고 누를 수 없다.
+- 값은 `MatchService.setResultProvider(fn)`으로 채운다: 인자는 결과 알림 표와 참가자, 돌려주는 값은 위 표의 `lines`, `total`, `doubled`, `xp`. M3의 기본 제공자는 빈 값을 돌려준다. M4의 `RewardService`가 이 자리에 붙고, 코인을 주는 것도 그 안의 함수 하나다 (`PLAN.md` 8.5의 3번, 4번).
+- 재대결: 사람 참가자가 모두 `"Rematch"`를 누르면 (봇은 늘 동의) 같은 참가자, 같은 경기장으로 점수를 비우고 새 매치를 시작한다. 누구든 `"ToLobby"`를 누르거나 `ResultEndsAtClock`이 지나면 모두 로비로 돌아간다.
+- 결과 창에는 구매 창을 띄우는 버튼이 없다.
+
+### 14.7 경기장 3종
+
+`ServerStorage.Arenas`의 `Open`(빈 방), `Pillars`(기둥 방), `Angles`(비스듬한 벽 방). M1의 `Arena1`은 지운다. 4절의 구조를 그대로 따른다.
+
+- Model Attribute: `DisplayName`(화면에 뜨는 이름), `Enabled`.
+- 바깥 크기는 `Config.ArenaLength` × `Config.ArenaWidth`. 길이는 Z 방향, 팀 1이 -Z 쪽.
+- `Walls`의 직계 자식만 원반이 튕기는 벽이다. 블록 파트는 Y축으로 돌려 놓아도 되고(비스듬한 벽), 기둥은 원기둥 파트여도 된다. 높이는 `Config.CoverHeight` 이상.
+- `Spawns.Spawn1`~`Spawn4`: 뒷벽 안쪽 면에서 10스터드 이상. 시작 자리끼리는 직선으로 맞힐 수 없게 벽이 가린다.
+- 꾸밈은 `Decor`에 두고 원반 길과 걷는 바닥을 막지 않는다. 바닥은 `Floor`.
+- 세 경기장은 벽 배치만 다르고 좌우 대칭이다 (어느 팀도 유리하지 않게).
+
+### 14.8 로비
+
+`Workspace.Lobby` 아래:
+
+| 경로 | 무엇 |
+|---|---|
+| `SpawnLocation` | 로비 가운데. 연습 패드를 보고 선다 |
+| `Pads.*` | 14.4. `Pads`는 스트리밍으로 빠지지 않게 Persistent |
+| `Shop.Kiosk` | 상점 키오스크 Model. 안에 `Prompt` 파트 (C2가 `ProximityPrompt`를 붙인다). 결투 패드로 가는 길목에 둔다 |
+| `Boards.DailyShop` | "오늘의 상점" 전광판. `Screen` 파트 16×9스터드 (C2가 `SurfaceGui`를 붙인다). 결투 패드에서 기다릴 때 보이는 자리 |
+| `Boards.Leaderboard` | 리더보드 전광판 자리. `Screen` 파트. 내용은 M4 |
+
+- M3의 키오스크와 상점 버튼은 `Client.UI.Shop.open()`을 부른다. M3에서는 "상점은 곧 열려요" 한 줄만 뜬다. M4에서 창이 들어온다.
+- 로비 HUD의 코인과 레벨은 Player Attribute `Coins`, `Level`, `Xp`, `XpToNext`를 읽는다 (M4의 데이터 파트가 쓴다. 없으면 0, 1, 0, 100).
+- 봇 템플릿에 옷과 이름을 입힌다. 봇 이름에 다른 게임이나 실제 사람의 이름을 쓰지 않는다.
+
+### 14.9 `Config`에 더하는 값 (리드)
+
+`PadStartDelay` 3, `PadBotOfferAfter` 15, `FillBotLevel` 2, `ResultShowcaseTime` 4, `ResultTime` 15, `PracticeRevive` 1.5, `PracticeThrowEvery` 4, `PracticeDiscSpeed` 60.
+
+### 14.10 디버그 훅
+
+| op | 인자 | 하는 일 |
+|---|---|---|
+| `StartBotMatch` | `userId`, `difficulty?`, `brain?`, `arenaName?`, `mode?` | `mode`가 `"2v2"`면 봇 셋을 채운다. `"Practice"`면 연습 |
+| `PadState` | 없음 | 패드마다 상태 한 줄 |
+| `SkipResult` | 매치 이름, `"Rematch"` 또는 `"ToLobby"` | 결과 단계를 그 선택으로 끝낸다 |
+
+콘솔 줄: `[DD] pad Duel1: starting (1v1)`, `[DD] M1 result: rematch`, `[DD] M1 result: to lobby`, `[DD] P1 practice start`, `[DD] P1 practice closed`.
