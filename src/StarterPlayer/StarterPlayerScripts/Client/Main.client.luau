@@ -3,22 +3,36 @@
 
 local client = script.Parent :: Instance
 
-local MODULES = {
-	{ "Controllers", "Arena" },
-	{ "Controllers", "Input" },
-	{ "Controllers", "DiscView" },
-	{ "UI", "Hud" },
+local OPTIONAL_TIMEOUT = 5
+
+type Entry = { folder: string, name: string, optional: boolean? }
+
+local MODULES: { Entry } = {
+	{ folder = "Controllers", name = "Arena" },
+	{ folder = "Controllers", name = "Camera" },
+	{ folder = "Controllers", name = "Input" },
+	{ folder = "Controllers", name = "DiscView" },
+	{ folder = "Controllers", name = "Effects", optional = true },
+	{ folder = "Controllers", name = "Audio", optional = true },
+	{ folder = "UI", name = "Hud" },
+	{ folder = "UI", name = "TouchButtons" },
 }
 
-for _, path in MODULES do
+for _, entry in MODULES do
 	task.spawn(function()
 		local ok, message = pcall(function()
-			local module = client:WaitForChild(path[1]):WaitForChild(path[2])
+			local folder = client:WaitForChild(entry.folder)
+			local module = if entry.optional
+				then folder:WaitForChild(entry.name, OPTIONAL_TIMEOUT)
+				else folder:WaitForChild(entry.name)
+			if not module then
+				return -- optional part that does not exist yet
+			end
 			local controller = (require :: any)(module)
 			controller.start()
 		end)
 		if not ok then
-			warn(string.format("[DD] client %s failed to start: %s", path[2], tostring(message)))
+			warn(string.format("[DD] client %s failed to start: %s", entry.name, tostring(message)))
 		end
 	end)
 end

@@ -14,7 +14,7 @@ local Config = {
 	MaxBounces = 3, -- the 4th wall contact starts the return
 	WallSkin = 0.05, -- push-off distance after a bounce
 	ThrowOffset = 2.5, -- the disc starts this far in front of the thrower
-	ThrowWindup = 0, -- M1: 0, M2: 0.1
+	ThrowWindup = 0.1, -- short tell before the disc leaves the hand
 	ReturnSpeed = 140,
 	CatchRadius = 3, -- a returning disc is caught inside this horizontal distance
 
@@ -57,6 +57,56 @@ local Config = {
 	ArenaWallHeight = 16,
 	ArenaOrigin = Vector3.new(0, 0, 1000),
 	ArenaSpacing = 400,
+	CoverHeight = 9, -- inner walls; taller than a jump so nobody stands on them
+
+	-- Characters
+	RootHeight = 3.2, -- bot root height above the floor
+	ExitRadius = 12, -- a player this close to ExitPos counts as returned to the lobby
+
+	-- Presentation shared by the client parts. Team and threat colors are never overridden by cosmetics.
+	KoLinger = 1, -- the KO moment stays on screen this long before the result text
+	TrailTime = 0.5,
+	TeamColorMine = Color3.fromRGB(64, 200, 255),
+	TeamColorEnemy = Color3.fromRGB(255, 120, 48),
+	ThreatColor = Color3.fromRGB(255, 60, 90),
+
+	-- Bots, index = difficulty 1..3. aimError is degrees, the rest seconds or ratios.
+	-- bankChance: throws off a side wall. dodgeChance: dashes aside instead of a parry. lead: 0..1 aim ahead.
+	BotLevels = {
+		{
+			think = 0.25,
+			reaction = 0.45,
+			aimError = 14,
+			parryChance = 0.25,
+			throwDelay = 1.6,
+			moveSpeedMul = 0.7,
+			bankChance = 0,
+			dodgeChance = 0.15,
+			lead = 0,
+		},
+		{
+			think = 0.15,
+			reaction = 0.3,
+			aimError = 7,
+			parryChance = 0.55,
+			throwDelay = 1.0,
+			moveSpeedMul = 0.9,
+			bankChance = 0.25,
+			dodgeChance = 0.3,
+			lead = 0.5,
+		},
+		{
+			think = 0.1,
+			reaction = 0.2,
+			aimError = 3,
+			parryChance = 0.8,
+			throwDelay = 0.6,
+			moveSpeedMul = 1,
+			bankChance = 0.4,
+			dodgeChance = 0.5,
+			lead = 1,
+		},
+	},
 }
 
 return table.freeze(Config)

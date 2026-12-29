@@ -5,7 +5,9 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
-local CONTEXT_NAME = "GameplayContext"
+local Inputs = require(script.Inputs)
+
+local CONTEXT_NAME = Inputs.CONTEXT_NAME
 
 -- Run order inside each step. Discs is last so hits see every move and input of this step.
 local GROUPS: { any } = {

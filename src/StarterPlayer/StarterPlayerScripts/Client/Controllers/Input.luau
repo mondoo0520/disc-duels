@@ -1,95 +1,114 @@
 --!strict
 -- Sends the aim direction (flat unit vector) to the simulation through AimBinding every frame.
+-- The aim is where the center of the screen points, the same for mouse, touch and gamepad.
 -- Studio test hook: set the Vector3 attribute "DebugAim" on this module to pin the aim.
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Arena = require(script.Parent.Arena)
+local Abilities = require(script:WaitForChild("Abilities")) :: any
+local AimPreview = require(script:WaitForChild("AimPreview")) :: any
 
-local MIN_AIM_DISTANCE = 0.5 -- closer than this the direction is too jumpy
+local STEP_NAME = "DiscDuelsAim"
+-- Distance in front of the character where the crosshair point starts to count, and where it counts fully.
+-- Closer than that the direction is too jumpy, so the flat view direction is used.
+local NEAR_START = 4
+local NEAR_FULL = 8
 local IS_STUDIO = RunService:IsStudio()
 
 local player = Players.LocalPlayer
-local connection: RBXScriptConnection? = nil
-local binding: InputBinding? = nil
+local started = false
+local bindings: { [string]: InputBinding } = {}
 local lastDirection = Vector3.new(0, 0, -1)
 local warned = false
 
 local Input = {}
 
 -- Flat unit vector, or nil for zero, NaN and infinite input.
-local function flatUnit(v: Vector3, minLength: number): Vector3?
+local function flatUnit(v: Vector3): Vector3?
 	local flat = Vector3.new(v.X, 0, v.Z)
 	local length = flat.Magnitude
-	if length >= minLength and length < math.huge then
+	if length >= 1e-3 and length < math.huge then
 		return flat / length
 	end
 	return nil
 end
 
--- The context is created by the server and may arrive late or be replaced.
-local function getBinding(): InputBinding?
-	local current = binding
+-- Scriptable binding of an action. The server creates the context, so it may arrive late or be replaced.
+function Input.getBinding(actionName: string, bindingName: string): InputBinding?
+	local current = bindings[actionName]
 	if current and current:IsDescendantOf(player) then
 		return current
 	end
 	local context = player:FindFirstChild("GameplayContext")
-	local action = context and context:FindFirstChild("AimAction")
-	local found = action and action:FindFirstChild("AimBinding")
-	binding = if found and found:IsA("InputBinding") then found else nil
-	return binding
+	local action = context and context:FindFirstChild(actionName)
+	local found = action and action:FindFirstChild(bindingName)
+	if found and found:IsA("InputBinding") then
+		bindings[actionName] = found
+		return found
+	end
+	return nil
 end
 
--- Where the mouse ray crosses the disc flight plane, seen from the character.
-local function mouseDirection(root: BasePart): Vector3?
-	if UserInputService.PreferredInput ~= Enum.PreferredInput.KeyboardAndMouse then
+-- Direction from the character to the point where the view ray crosses the disc flight plane.
+function Input.aimFromView(view: CFrame, from: Vector3, discY: number): Vector3?
+	local look = view.LookVector
+	local flatLook = flatUnit(look)
+	if not flatLook then
 		return nil
 	end
-	local match = Arena.current()
-	local discY = match and match:GetAttribute("DiscY")
-	local camera = Workspace.CurrentCamera
-	if type(discY) ~= "number" or not camera then
-		return nil
-	end
-
-	local mouse = UserInputService:GetMouseLocation()
-	local ray = camera:ViewportPointToRay(mouse.X, mouse.Y)
-	if math.abs(ray.Direction.Y) < 1e-4 then
-		return nil
-	end
-	local distance = (discY - ray.Origin.Y) / ray.Direction.Y
+	local distance = if math.abs(look.Y) > 1e-4 then (discY - view.Position.Y) / look.Y else -1
 	if distance <= 0 then
-		return nil
+		return flatLook
 	end
-	return flatUnit(ray.Origin + ray.Direction * distance - root.Position, MIN_AIM_DISTANCE)
+	local delta = view.Position + look * distance - from
+	local right = Vector3.new(-flatLook.Z, 0, flatLook.X)
+	local ahead = delta:Dot(flatLook)
+	if ahead <= NEAR_START then
+		return flatLook
+	end
+	-- Fade the sideways part in, so the aim does not jump at the near limit.
+	local side = delta:Dot(right) * math.min(1, (ahead - NEAR_START) / (NEAR_FULL - NEAR_START))
+	return flatUnit(flatLook * ahead + right * side) or flatLook
 end
 
-local function getDirection(): Vector3
+local function getDirection(match: Folder?, root: BasePart?): Vector3
 	if IS_STUDIO then
 		local pinned = script:GetAttribute("DebugAim")
-		local direction = if typeof(pinned) == "Vector3" then flatUnit(pinned, 1e-3) else nil
+		local direction = if typeof(pinned) == "Vector3" then flatUnit(pinned) else nil
 		if direction then
 			return direction
 		end
 	end
-
-	local character = player.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if root and root:IsA("BasePart") then
-		return mouseDirection(root) or flatUnit(root.CFrame.LookVector, 1e-3) or lastDirection
+	if not root then
+		return lastDirection
 	end
-	return lastDirection
+
+	local discY = match and match:GetAttribute("DiscY")
+	local camera = Workspace.CurrentCamera
+	if type(discY) == "number" and camera then
+		local direction = Input.aimFromView(camera.CFrame, root.Position, discY)
+		if direction then
+			return direction
+		end
+	end
+	return flatUnit(root.CFrame.LookVector) or lastDirection
 end
 
-local function update()
-	local target = getBinding()
+-- Runs right after the Camera controller, so the aim uses the view of this very frame.
+local function step()
+	local match, slot = Arena.current()
+	local root = Arena.localRoot()
+	lastDirection = getDirection(match, root)
+	Abilities.update(match, slot, root)
+	AimPreview.update(match, slot, root, lastDirection)
+
+	local target = Input.getBinding("AimAction", "AimBinding")
 	if not target then
 		return
 	end
-	lastDirection = getDirection()
 	local ok, message = pcall(target.Fire, target, lastDirection)
 	if not ok and not warned then
 		warned = true
@@ -98,9 +117,11 @@ local function update()
 end
 
 function Input.start()
-	if not connection then
-		connection = RunService.RenderStepped:Connect(update)
+	if started then
+		return
 	end
+	started = true
+	RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Camera.Value + 2, step)
 end
 
 return Input

@@ -5,6 +5,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")) :: any
 local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
 
 local LOOKUP_INTERVAL = 0.1
@@ -31,9 +32,37 @@ function Arena.current(): (Folder?, number?)
 	return cachedMatch, cachedSlot
 end
 
-local function isLoaded(match: Folder): boolean
+-- Cloned arena model of a match, or nil while it streams in.
+function Arena.model(match: Instance): Instance?
 	local arenas = Workspace:FindFirstChild("Arenas")
-	local arena = arenas and arenas:FindFirstChild(match.Name)
+	return arenas and arenas:FindFirstChild(match.Name)
+end
+
+-- HumanoidRootPart of the local character.
+function Arena.localRoot(): BasePart?
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	return if root and root:IsA("BasePart") then root else nil
+end
+
+-- One team has the winning score: the match result is on screen, nobody fights anymore.
+function Arena.isDecided(match: Instance): boolean
+	local score1, score2 = match:GetAttribute("Score1"), match:GetAttribute("Score2")
+	return (type(score1) == "number" and score1 >= Config.WinScore)
+		or (type(score2) == "number" and score2 >= Config.WinScore)
+end
+
+-- The local player is inside a match that still has rounds to play (loading and round breaks included).
+function Arena.isFighting(match: Instance?): boolean
+	if not match then
+		return false
+	end
+	local phase = match:GetAttribute("Phase")
+	return (phase == "Loading" or phase == "Round" or phase == "RoundEnd") and not Arena.isDecided(match)
+end
+
+local function isLoaded(match: Folder): boolean
+	local arena = Arena.model(match)
 	if not arena then
 		return false
 	end

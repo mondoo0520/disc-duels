@@ -8,6 +8,7 @@ local MatchService = require(script.Parent.MatchService)
 
 local CHECK_INTERVAL = 0.2
 local RETRY_DELAY = 2 -- per player, after any start attempt
+local PAD_BOT_DIFFICULTY = 1 -- the first bot has to be beatable
 local MAX_HEIGHT = 8 -- root height above the plate that still counts as standing on it
 
 local DuelPadService = {}
@@ -44,7 +45,7 @@ local function checkPads(pads: Instance)
 				and isOnPlate(plate, root.Position)
 			then
 				nextTryAt[player] = now + RETRY_DELAY
-				local name, reason = MatchService.startBotMatch(player)
+				local name, reason = MatchService.startBotMatch(player, PAD_BOT_DIFFICULTY, true)
 				if not name then
 					print(`[DD] pad: no match for {player.UserId}: {reason}`)
 				end

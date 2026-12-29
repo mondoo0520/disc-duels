@@ -1,5 +1,5 @@
 --!strict
--- Studio-only test hook: ServerStorage.DD_Debug:Invoke(op, a, b).
+-- Studio-only test hook: ServerStorage.DD_Debug:Invoke(op, a, b, c).
 -- Failed calls return false (or nil for StartBotMatch) and a reason.
 
 local Players = game:GetService("Players")
@@ -7,13 +7,14 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 
+local EquipService = require(script.Parent.EquipService)
 local MatchService = require(script.Parent.MatchService)
 
 local SLOT_COUNT = 4
 
 local DebugService = {}
 
-type Op = (a: any, b: any) -> (any, string?)
+type Op = (a: any, b: any, c: any) -> (any, string?)
 
 local function flatten(dir: Vector3): Vector3?
 	local flat = Vector3.new(dir.X, 0, dir.Z)
@@ -66,13 +67,31 @@ function DebugService.start()
 		return true
 	end
 
+	local function botOf(matchName: any): (number?, string?)
+		local folder = if typeof(matchName) == "string" then workspace.Matches:FindFirstChild(matchName) else nil
+		if not folder then
+			return nil, "no such match"
+		end
+		for slot = 1, SLOT_COUNT do
+			local id = folder:GetAttribute("Slot" .. slot) :: number
+			if id < 0 and not MatchState.getPlayer(id) then
+				return id, nil
+			end
+		end
+		return nil, "no bot in this match"
+	end
+
+	local function isParticipant(id: any): boolean
+		return typeof(id) == "number" and MatchState.findByParticipant(id) ~= nil
+	end
+
 	local ops: { [string]: Op } = {
-		StartBotMatch = function(userId)
+		StartBotMatch = function(userId, difficulty, brain)
 			local player = if typeof(userId) == "number" then Players:GetPlayerByUserId(userId) else nil
 			if not player then
 				return nil, "no such player"
 			end
-			return MatchService.startBotMatch(player)
+			return MatchService.startBotMatch(player, difficulty, brain)
 		end,
 		State = function(matchName)
 			return MatchService.getState(if typeof(matchName) == "string" then matchName else nil)
@@ -84,17 +103,60 @@ function DebugService.start()
 			return throwFrom(userId, dir)
 		end,
 		BotThrow = function(matchName, dir)
-			local folder = if typeof(matchName) == "string" then workspace.Matches:FindFirstChild(matchName) else nil
-			if not folder then
-				return false, "no such match"
+			local botId, reason = botOf(matchName)
+			if not botId then
+				return false, reason
 			end
-			for slot = 1, SLOT_COUNT do
-				local id = folder:GetAttribute("Slot" .. slot) :: number
-				if id < 0 and not MatchState.getPlayer(id) then
-					return throwFrom(id, dir)
-				end
+			return throwFrom(botId, dir)
+		end,
+		SetBotBrain = function(matchName, on)
+			if typeof(matchName) ~= "string" or typeof(on) ~= "boolean" then
+				return false, "needs a match name and a boolean"
 			end
-			return false, "no bot in this match"
+			if not MatchService.setBotBrain(matchName, on) then
+				return false, "no bot in this match"
+			end
+			return true
+		end,
+		PlayerParry = function(userId)
+			if not isParticipant(userId) then
+				return false, "not in a match"
+			end
+			ServerIntents.forceParry(userId)
+			return true
+		end,
+		BotParry = function(matchName)
+			local botId, reason = botOf(matchName)
+			if not botId then
+				return false, reason
+			end
+			ServerIntents.forceParry(botId)
+			return true
+		end,
+		PlayerDash = function(userId, dir)
+			if not isParticipant(userId) then
+				return false, "not in a match"
+			end
+			ServerIntents.forceDash(userId, if typeof(dir) == "Vector3" then flatten(dir) else nil)
+			return true
+		end,
+		SetEquip = function(id, kind, cosmeticId)
+			if typeof(id) ~= "number" then
+				return false, "id must be a number"
+			end
+			-- People wear it on the Player, bots on their Model.
+			local holder: Instance? = MatchState.getPlayer(id)
+			if not holder then
+				local root = MatchState.getRoot(id) :: BasePart?
+				holder = if root then root.Parent else nil
+			end
+			if not holder then
+				return false, "no such participant"
+			end
+			if not EquipService.set(holder, kind, cosmeticId) then
+				return false, "unknown kind or cosmetic id"
+			end
+			return true
 		end,
 		ForceKO = function(id)
 			if typeof(id) ~= "number" or not MatchState.findByParticipant(id) then
@@ -113,12 +175,12 @@ function DebugService.start()
 
 	local hook = Instance.new("BindableFunction")
 	hook.Name = "DD_Debug"
-	hook.OnInvoke = function(op: any, a: any, b: any): (any, string?)
+	hook.OnInvoke = function(op: any, a: any, b: any, c: any): (any, string?)
 		local run = ops[op]
 		if not run then
 			return false, "unknown op"
 		end
-		return run(a, b)
+		return run(a, b, c)
 	end
 	hook.Parent = ServerStorage
 end

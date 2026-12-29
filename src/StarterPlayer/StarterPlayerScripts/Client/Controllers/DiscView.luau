@@ -1,128 +1,128 @@
 --!strict
--- Draws the discs of the local match and the KO flash. Reads simulation state, never writes it.
+-- Draws the discs of the local match from their cosmetic ids. Reads simulation state, never writes it.
+-- Fixed for every skin: the rim (full disc size, team color), the flat halo around it, the core trail and the threat color.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
-local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")) :: any
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config")) :: any
+local Cosmetics = require(Shared:WaitForChild("Defs"):WaitForChild("Cosmetics")) :: any
 local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
 local Arena = require(script.Parent.Arena)
+local Audio = require(script.Parent.Audio)
+local Effects = require(script.Parent.Effects)
+local DiscPatterns = require(script.DiscPatterns)
+local Threat = require(script.Threat)
+local TrailStyles = require(script.TrailStyles)
 
 local SCAN_INTERVAL = 0.2
-local THICKNESS = 0.35
+local RIM_HEIGHT = 0.24
 local HELD_SCALE = 0.7 -- smaller in the hand so it does not cover the character
-local TRAIL_TIME = 0.5
-local TRAIL_HALF_WIDTH = 0.45
+local SPIN_SPEED = 14 -- radians per second in flight
+local TRAIL_HALF_WIDTH = 0.4
 local SNAP_DISTANCE = 25 -- a bigger jump in one frame is a correction, not flight
-local KO_FLASH_TIME = 0.2
-local SLOT_NAMES = { "Slot1", "Slot2", "Slot3", "Slot4" }
+local THREAT_RADIUS = Config.HitRadius * 1.5
+local MIN_SCREEN_WIDTH = 0.035 -- a flying disc covers at least this share of the screen width
+local NEON_DIM = 0.8 -- bright neon clips and shifts orange to yellow
+local HALO_HEIGHT = 0.08
+local HALO_SCALE = 1.3
+local THREAT_HALO_SCALE = 1.9
+local MAX_HALO = 6 -- studs, keeps a far halo from hiding the arena
+-- Flight speed relative to Config.DiscSpeed where trail levels 2 and 3 start (about 1 and 3 parries).
+local LEVEL_SPEEDS = { 1.1, 1.45 }
+local LEVEL_WIDTH = { 1, 1.45, 2 }
+local LEVEL_BRIGHTNESS = { 1, 1.6, 2.4 }
 
 local FLAT = CFrame.Angles(0, 0, math.rad(90)) -- cylinder axis is X, stand it up
-local IN_HAND = CFrame.new(0.2, -0.5, 0)
-local AT_SIDE = CFrame.new(1.6, -0.6, 0)
-local HUB_COLOR = Color3.fromRGB(245, 250, 255)
-
-local DiscView = {
-	FriendlyColor = Color3.fromRGB(45, 205, 255),
-	EnemyColor = Color3.fromRGB(255, 95, 40),
-}
+local IN_HAND = CFrame.new(0.2, -0.5, 0) * FLAT:Inverse()
+local AT_SIDE = CFrame.new(1.6, -0.6, 0) * FLAT:Inverse()
 
 type View = {
-	body: Part,
-	hub: Part,
+	rim: Part,
+	halo: Part,
 	trail: Trail,
-	sparks: ParticleEmitter,
-	look: string,
+	pieces: { DiscPatterns.Piece },
+	decor: TrailStyles.Decor?,
+	discId: string,
+	trailId: string,
+	shown: boolean, -- false forces a repaint
+	state: string,
+	friendly: boolean,
+	threat: boolean,
+	level: number,
+	scale: number,
 	flying: boolean,
+	throwSeq: number,
 	bounceSeq: number,
+	parrySeq: number,
 	hitSeq: number,
 }
 
+local DiscView = {}
+
 local connection: RBXScriptConnection? = nil
-local fxFolder: Folder? = nil
 local views: { [BasePart]: View } = {}
-local koSeen: { [string]: boolean } = {}
 local currentMatch: Folder? = nil
 local lastScan = -math.huge
-
-local function getFxFolder(): Folder
-	local folder = fxFolder
-	if not folder or not folder.Parent then
-		folder = Instance.new("Folder")
-		folder.Name = "ClientFx"
-		folder.Parent = Workspace
-		fxFolder = folder
-	end
-	return folder :: Folder
-end
+local outline: Highlight? = nil
+local wallParams: RaycastParams? = nil
 
 local function numberAttribute(inst: Instance, name: string): number
 	local value = inst:GetAttribute(name)
 	return if type(value) == "number" then value else 0
 end
 
-local function newCylinder(name: string): Part
-	local part = Instance.new("Part")
-	part.Name = name
-	part.Shape = Enum.PartType.Cylinder
-	part.Material = Enum.Material.Neon
-	part.Anchored = true
-	part.CanCollide = false
-	part.CanTouch = false
-	part.CanQuery = false
-	part.CastShadow = false
-	part.Transparency = 1
-	return part
-end
-
 local function createView(disc: BasePart): View
-	local body = newCylinder("DiscBody")
-	local hub = newCylinder("DiscHub")
-	hub.Color = HUB_COLOR
+	local rim = DiscPatterns.newPart(Enum.PartType.Cylinder)
+	rim.Name = "DiscRim"
+	rim.Material = Enum.Material.Neon
 
-	-- Vertical pair, so the ribbon keeps its width when the disc turns at a wall.
+	local halo = DiscPatterns.newPart(Enum.PartType.Cylinder)
+	halo.Name = "DiscHalo"
+	halo.Material = Enum.Material.Neon
+
+	-- Vertical pair on the spin axis, so the ribbon keeps its width when the disc turns at a wall.
 	local top = Instance.new("Attachment")
 	top.Position = Vector3.new(TRAIL_HALF_WIDTH, 0, 0)
-	top.Parent = body
+	top.Parent = rim
 	local bottom = Instance.new("Attachment")
 	bottom.Position = Vector3.new(-TRAIL_HALF_WIDTH, 0, 0)
-	bottom.Parent = body
+	bottom.Parent = rim
 
 	local trail = Instance.new("Trail")
 	trail.Attachment0 = top
 	trail.Attachment1 = bottom
-	trail.Lifetime = TRAIL_TIME
+	trail.Lifetime = Config.TrailTime
 	trail.FaceCamera = true
-	trail.LightEmission = 0.8
+	trail.LightEmission = 0.3
 	trail.LightInfluence = 0
-	trail.Transparency = NumberSequence.new(0.15, 1)
+	trail.Transparency = NumberSequence.new(0.1, 1)
 	trail.Enabled = false
-	trail.Parent = body
+	trail.Parent = rim
 
-	local sparks = Instance.new("ParticleEmitter")
-	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-	sparks.Lifetime = NumberRange.new(0.15, 0.3)
-	sparks.Speed = NumberRange.new(8, 18)
-	sparks.SpreadAngle = Vector2.new(180, 180)
-	sparks.Drag = 4
-	sparks.Size = NumberSequence.new(0.9, 0)
-	sparks.LightEmission = 1
-	sparks.LightInfluence = 0
-	sparks.Enabled = false
-	sparks.Parent = body
-
-	local folder = getFxFolder()
-	body.Parent = folder
-	hub.Parent = folder
+	local folder = Effects.getFolder()
+	rim.Parent = folder
+	halo.Parent = folder
 	return {
-		body = body,
-		hub = hub,
+		rim = rim,
+		halo = halo,
 		trail = trail,
-		sparks = sparks,
-		look = "",
+		pieces = {},
+		decor = nil,
+		discId = "",
+		trailId = "",
+		shown = false,
+		state = "Hidden",
+		friendly = true,
+		threat = false,
+		level = 1,
+		scale = 1,
 		flying = false,
+		throwSeq = numberAttribute(disc, "ThrowSeq"),
 		bounceSeq = numberAttribute(disc, "BounceSeq"),
+		parrySeq = numberAttribute(disc, "ParrySeq"),
 		hitSeq = numberAttribute(disc, "HitSeq"),
 	}
 end
@@ -131,8 +131,14 @@ local function destroyView(disc: BasePart)
 	local view = views[disc]
 	if view then
 		views[disc] = nil
-		view.body:Destroy()
-		view.hub:Destroy()
+		for _, piece in view.pieces do
+			piece.part:Destroy()
+		end
+		if view.decor then
+			view.decor.destroy()
+		end
+		view.halo:Destroy()
+		view.rim:Destroy()
 	end
 end
 
@@ -140,50 +146,136 @@ local function clear()
 	for disc in views do
 		destroyView(disc)
 	end
-	table.clear(koSeen)
+	if outline then
+		outline:Destroy()
+		outline = nil
+	end
+	wallParams = nil
 end
 
 local function scan(match: Folder)
 	local discs = match:FindFirstChild("Discs")
-	if not discs then
-		return
+	if discs then
+		for _, child in discs:GetChildren() do
+			if child.Name == "Disc" and child:IsA("BasePart") and not views[child] then
+				views[child] = createView(child)
+			end
+		end
 	end
-	for _, child in discs:GetChildren() do
-		if child.Name == "Disc" and child:IsA("BasePart") and not views[child] then
-			views[child] = createView(child)
+	if not wallParams then
+		local arenas = Workspace:FindFirstChild("Arenas")
+		local arena = arenas and arenas:FindFirstChild(match.Name)
+		local walls = arena and arena:FindFirstChild("Walls")
+		if walls then
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Include
+			params.FilterDescendantsInstances = { walls }
+			wallParams = params
 		end
 	end
 end
 
--- Size, color and opacity. Only touches the parts when the look changes.
-local function applyLook(view: View, friendly: boolean, state: string)
-	local look = (if friendly then "F" else "E") .. state
-	if view.look == look then
-		return
+-- Rebuilds the parts of the disc and trail when the owner's equipped ids change.
+local function applyCosmetics(match: Folder, disc: BasePart, view: View)
+	local host = Effects.hostOf(match, numberAttribute(disc, "OwnerSlot"))
+	if not host and view.discId ~= "" then
+		return -- the character is respawning, keep the last look
 	end
-	view.look = look
-
-	local color = if friendly then DiscView.FriendlyColor else DiscView.EnemyColor
-	local scale = if state == "Held" then HELD_SCALE else 1
-	local diameter = Config.DiscRadius * 2 * scale
-	-- A returning disc is harmless, so it is drawn faded.
-	local transparency = if state == "Hidden" then 1 elseif state == "Returning" then 0.55 else 0
-
-	view.body.Size = Vector3.new(THICKNESS * scale, diameter, diameter)
-	view.hub.Size = Vector3.new(THICKNESS * scale * 1.3, diameter * 0.45, diameter * 0.45)
-	view.body.Color = color
-	view.body.Transparency = transparency
-	view.hub.Transparency = transparency
-	view.trail.Color = ColorSequence.new(color)
-	-- Friendly tails taper to a point, enemy tails stay wide.
-	view.trail.WidthScale = if friendly then NumberSequence.new(1, 0) else NumberSequence.new(1.5, 1)
-	view.sparks.Color = ColorSequence.new(HUB_COLOR, color)
+	local discItem = Cosmetics.get("Disc", if host then host:GetAttribute("EquipDisc") else nil)
+	if discItem.id ~= view.discId then
+		view.discId = discItem.id
+		for _, piece in view.pieces do
+			piece.part:Destroy()
+		end
+		view.pieces = DiscPatterns.build(discItem.look, Config.DiscRadius * 2)
+		for _, piece in view.pieces do
+			piece.part.Parent = Effects.getFolder()
+		end
+		view.shown = false
+	end
+	local trailItem = Cosmetics.get("Trail", if host then host:GetAttribute("EquipTrail") else nil)
+	if trailItem.id ~= view.trailId then
+		view.trailId = trailItem.id
+		if view.decor then
+			view.decor.destroy()
+		end
+		local decor = TrailStyles.build(trailItem.look, view.rim, Config.TrailTime)
+		decor.setEnabled(view.trail.Enabled)
+		view.decor = decor
+		view.shown = false
+	end
 end
 
+local function setTrailEnabled(view: View, enabled: boolean)
+	view.trail.Enabled = enabled
+	if view.decor then
+		view.decor.setEnabled(enabled)
+	end
+end
+
+-- Size, color and opacity. Only touches the parts when something changed.
+local function applyLook(view: View, state: string, friendly: boolean, threat: boolean, level: number)
+	if
+		view.shown
+		and view.state == state
+		and view.friendly == friendly
+		and view.threat == threat
+		and view.level == level
+	then
+		return
+	end
+	view.shown = true
+	view.state = state
+	view.friendly = friendly
+	view.threat = threat
+	view.level = level
+
+	local color = if threat
+		then Config.ThreatColor
+		elseif friendly then Config.TeamColorMine
+		else Config.TeamColorEnemy
+	local neon = Color3.new(color.R * NEON_DIM, color.G * NEON_DIM, color.B * NEON_DIM)
+	local scale = if state == "Held" then HELD_SCALE else 1
+	-- A returning disc is harmless, so it is drawn faded.
+	local transparency = if state == "Hidden" then 1 elseif state == "Returning" then 0.55 else 0
+	local diameter = Config.DiscRadius * 2 * scale
+
+	view.scale = scale
+	view.rim.Size = Vector3.new(RIM_HEIGHT * scale, diameter, diameter)
+	view.rim.Color = neon
+	view.rim.Transparency = transparency
+	for _, piece in view.pieces do
+		local part = piece.part
+		part.Size = piece.size * scale
+		part.Transparency = transparency
+		part.Color = if threat then neon else piece.color
+		part.Material = if threat then Enum.Material.Neon else piece.material
+	end
+	view.halo.Color = neon
+	view.halo.Transparency = if state ~= "Flying" then 1 elseif threat then 0.45 else 0.7
+
+	local width = LEVEL_WIDTH[level]
+	view.trail.Color = ColorSequence.new(color)
+	view.trail.Brightness = LEVEL_BRIGHTNESS[level]
+	-- Friendly tails taper to a point, enemy tails stay wide.
+	view.trail.WidthScale = if friendly
+		then NumberSequence.new(width, 0)
+		else NumberSequence.new(width * 1.4, width)
+	if view.decor then
+		view.decor.setLook(color, level)
+	end
+end
+
+local function levelOf(speed: number): number
+	local ratio = speed / Config.DiscSpeed
+	return if ratio >= LEVEL_SPEEDS[2] then 3 elseif ratio >= LEVEL_SPEEDS[1] then 2 else 1
+end
+
+-- Disc center with Y as the disc axis.
 local function heldCFrame(match: Folder, slot: number): CFrame?
-	local id = numberAttribute(match, "Slot" .. slot)
+	local id = if slot >= 1 and slot <= MatchState.MAX_SLOTS then MatchState.idOf(match, slot) else 0
 	local root: BasePart? = if id ~= 0 then MatchState.getRoot(id) else nil
-	if not root then
+	if not root or root:GetAttribute("KO") == true then
 		return nil
 	end
 	local character = root.Parent
@@ -194,72 +286,130 @@ local function heldCFrame(match: Folder, slot: number): CFrame?
 	return root.CFrame * AT_SIDE
 end
 
-local function updateView(match: Folder, mySlot: number, disc: BasePart, view: View)
+local function placeHalo(view: View, position: Vector3)
+	local base = Config.DiscRadius * 2 * (if view.threat then THREAT_HALO_SCALE else HALO_SCALE)
+	local camera = Workspace.CurrentCamera
+	if camera then
+		local distance = (camera.CFrame.Position - position).Magnitude
+		local viewport = camera.ViewportSize
+		local screenWidth = 2 * distance * math.tan(math.rad(camera.FieldOfView) / 2) * viewport.X / math.max(1, viewport.Y)
+		base = math.max(base, math.min(MAX_HALO, screenWidth * MIN_SCREEN_WIDTH))
+	end
+	-- Resizing is not free, so skip changes nobody can see.
+	if math.abs(view.halo.Size.Y - base) > 0.1 then
+		view.halo.Size = Vector3.new(HALO_HEIGHT, base, base)
+	end
+	view.halo.CFrame = CFrame.new(position) * FLAT
+end
+
+local function isThreat(match: Folder, myRoot: BasePart?, disc: BasePart): boolean
+	if not myRoot or match:GetAttribute("Phase") ~= "Round" or myRoot:GetAttribute("KO") == true then
+		return false
+	end
+	local dir = disc:GetAttribute("Dir")
+	if typeof(dir) ~= "Vector3" then
+		return false
+	end
+	local reach = Config.ArenaLength * 2
+	if not Threat.passes(disc.Position, dir, myRoot.Position, reach, THREAT_RADIUS) then
+		return false -- cheap test first, most discs stop here
+	end
+	if wallParams then
+		local hit = Workspace:Spherecast(disc.Position, Config.DiscRadius, dir * reach, wallParams)
+		if hit then
+			reach = hit.Distance
+		end
+	end
+	return Threat.passes(disc.Position, dir, myRoot.Position, reach, THREAT_RADIUS)
+end
+
+local function updateView(match: Folder, mySlot: number, myRoot: BasePart?, disc: BasePart, view: View): boolean
+	applyCosmetics(match, disc, view)
+
 	local state = disc:GetAttribute("State")
 	local flying = state == "Flying" or state == "Returning"
 	-- In flight the color says whose attack it is, otherwise whose disc it is.
 	local slot = numberAttribute(disc, if state == "Flying" then "AttackSlot" else "OwnerSlot")
 	local friendly = slot ~= 0 and MatchState.teamOf(match, slot) == MatchState.teamOf(match, mySlot)
+	local threat = state == "Flying" and not friendly and isThreat(match, myRoot, disc)
 
 	local target: CFrame?
 	if flying then
-		target = CFrame.new(disc.Position) * FLAT
+		target = CFrame.new(disc.Position) * CFrame.Angles(0, (os.clock() * SPIN_SPEED) % (2 * math.pi), 0)
 	else
 		target = heldCFrame(match, slot)
-		view.trail.Enabled = false
+		if view.flying then
+			setTrailEnabled(view, false)
+		end
 	end
 
 	if target then
-		applyLook(view, friendly, if flying then state :: string else "Held")
-		local jumped = (target.Position - view.body.Position).Magnitude > SNAP_DISTANCE
-		view.body.CFrame = target
-		view.hub.CFrame = target
+		local level = if state == "Flying" then levelOf(numberAttribute(disc, "Speed")) else 1
+		applyLook(view, if flying then state :: string else "Held", friendly, threat, level)
+		local jumped = (target.Position - view.rim.Position).Magnitude > SNAP_DISTANCE
+		view.rim.CFrame = target * FLAT
+		for _, piece in view.pieces do
+			piece.part.CFrame = target * (piece.offset.Rotation + piece.offset.Position * view.scale)
+		end
+		if state == "Flying" then
+			placeHalo(view, target.Position)
+		end
 		if flying and (not view.flying or jumped) then
 			view.trail:Clear()
-			view.trail.Enabled = true
+			if view.decor then
+				view.decor.clear()
+			end
+			setTrailEnabled(view, true)
 		end
 	else
-		applyLook(view, friendly, "Hidden")
+		applyLook(view, "Hidden", friendly, false, 1)
 	end
 	view.flying = flying
 
+	local throwSeq = numberAttribute(disc, "ThrowSeq")
 	local bounceSeq = numberAttribute(disc, "BounceSeq")
+	local parrySeq = numberAttribute(disc, "ParrySeq")
 	local hitSeq = numberAttribute(disc, "HitSeq")
-	if hitSeq > view.hitSeq then
-		view.sparks:Emit(24)
-	elseif bounceSeq > view.bounceSeq then
-		view.sparks:Emit(8)
+	if throwSeq > view.throwSeq then
+		Audio.play("Throw", disc.Position)
 	end
-	view.bounceSeq = bounceSeq
-	view.hitSeq = hitSeq
-end
-
-local function flash(character: Instance)
-	local highlight = Instance.new("Highlight")
-	highlight.Name = "KOFlash"
-	highlight.Adornee = character
-	highlight.FillColor = Color3.new(1, 1, 1)
-	highlight.FillTransparency = 0
-	highlight.OutlineTransparency = 1
-	highlight.Parent = getFxFolder()
-	task.delay(KO_FLASH_TIME, function()
-		highlight:Destroy()
-	end)
-end
-
-local function updateKO(match: Folder)
-	for _, name in SLOT_NAMES do
-		local id = numberAttribute(match, name)
-		local root: BasePart? = if id ~= 0 then MatchState.getRoot(id) else nil
-		if root then
-			local ko = root:GetAttribute("KO") == true
-			local character = root.Parent
-			if ko and koSeen[name] == false and character then
-				flash(character)
-			end
-			koSeen[name] = ko
+	if parrySeq > view.parrySeq then
+		Effects.parry(disc.Position, Effects.teamColor(match, mySlot, slot))
+		Audio.play("Parry", disc.Position, 0.9 + 0.12 * view.level)
+	elseif bounceSeq > view.bounceSeq or hitSeq > view.hitSeq then
+		Effects.bounce(disc.Position, view.trail.Color.Keypoints[1].Value)
+		if bounceSeq > view.bounceSeq then
+			Audio.play("Bounce", disc.Position, 0.95 + 0.05 * numberAttribute(disc, "Bounces"))
 		end
 	end
+	view.throwSeq = throwSeq
+	view.bounceSeq = bounceSeq
+	view.parrySeq = parrySeq
+	view.hitSeq = hitSeq
+	return threat
+end
+
+local function updateOutline(myRoot: BasePart?, threatened: boolean)
+	local character = if myRoot then myRoot.Parent else nil
+	if not character or not threatened then
+		if outline then
+			outline.Enabled = false
+		end
+		return
+	end
+	local highlight = outline
+	if not highlight then
+		highlight = Instance.new("Highlight")
+		highlight.Name = "ThreatOutline"
+		highlight.OutlineColor = Config.ThreatColor
+		highlight.OutlineTransparency = 0
+		highlight.FillColor = Config.ThreatColor
+		highlight.FillTransparency = 0.75
+		highlight.Parent = Effects.getFolder()
+		outline = highlight
+	end
+	highlight.Adornee = character
+	highlight.Enabled = true
 end
 
 local function update()
@@ -278,18 +428,24 @@ local function update()
 		lastScan = now
 		scan(match)
 	end
+	local myRoot: BasePart? = MatchState.getRoot(MatchState.idOf(match, mySlot))
+	local threatened = false
 	for disc, view in views do
 		if disc:IsDescendantOf(match) then
-			updateView(match, mySlot, disc, view)
+			if updateView(match, mySlot, myRoot, disc, view) then
+				threatened = true
+			end
 		else
 			destroyView(disc)
 		end
 	end
-	updateKO(match)
+	updateOutline(myRoot, threatened)
 end
 
 function DiscView.start()
 	if not connection then
+		Effects.start()
+		Audio.start()
 		connection = RunService.RenderStepped:Connect(update)
 	end
 end

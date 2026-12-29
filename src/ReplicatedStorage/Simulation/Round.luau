@@ -10,7 +10,6 @@ local MatchState = require(script.Parent.MatchState)
 local SPAWN_KEYS = { "Spawn1", "Spawn2", "Spawn3", "Spawn4" }
 local FACE_KEYS = { "Face1", "Face2", "Face3", "Face4" }
 local R6_LEG_LENGTH = 2 -- R6 rigs have HipHeight 0
-local EXIT_RADIUS = 10 -- farther than this from ExitPos means "still in the arena"
 
 local Round = {}
 
@@ -24,9 +23,19 @@ end
 
 local function clearState(root: BasePart, ko: boolean)
 	root:SetAttribute("KO", ko)
+	root:SetAttribute("KOBySlot", 0)
+	root:SetAttribute("KOBounces", 0)
 	root:SetAttribute("ThrowWasHeld", false)
 	root:SetAttribute("TouchThrowWasHeld", false)
 	root:SetAttribute("ThrowAt", 0)
+	root:SetAttribute("ParryUntil", 0)
+	root:SetAttribute("ParryReadyAt", 0)
+	root:SetAttribute("DashReadyAt", 0)
+	root:SetAttribute("DashEndsAt", 0)
+	root:SetAttribute("DashDir", Vector3.zero)
+	-- Counters only ever grow: effects compare them with the last value they saw.
+	root:SetAttribute("DashSeq", root:GetAttribute("DashSeq") or 0)
+	root:SetAttribute("ParryMissSeq", root:GetAttribute("ParryMissSeq") or 0)
 end
 
 local function resetParticipant(match: Folder, slot: number, root: BasePart, humanoid: Humanoid, roundId: number)
@@ -62,7 +71,7 @@ local function sendHome(match: Folder, root: BasePart, humanoid: Humanoid)
 		return
 	end
 	local away = root.Position - exit
-	if Vector3.new(away.X, 0, away.Z).Magnitude <= EXIT_RADIUS then
+	if Vector3.new(away.X, 0, away.Z).Magnitude <= Config.ExitRadius then
 		return
 	end
 	clearState(root, false)

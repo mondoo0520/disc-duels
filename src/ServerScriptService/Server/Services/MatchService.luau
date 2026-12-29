@@ -8,12 +8,12 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 
+local BotBrain = require(script.Parent.BotBrain)
 local BotService = require(script.Parent.BotService)
 local Config = require(ReplicatedStorage.Shared.Config)
+local MatchState = require(ReplicatedStorage.Simulation.MatchState)
 
 local SLOT_COUNT = 4
-local ROOT_HEIGHT = 3.2 -- HumanoidRootPart center above the ground for a default R15 body
-local EXIT_RADIUS = 15 -- a player this close to ExitPos counts as returned
 local READY_PER_SECOND = 2
 local MAX_NAME_LENGTH = 20
 local DEFAULT_ARENA = "Arena1"
@@ -28,6 +28,7 @@ type Participant = {
 	humanoid: Humanoid,
 	ready: boolean,
 	gone: boolean,
+	missSeen: number, -- last ParryMissSeq that was logged
 }
 
 type Match = {
@@ -36,12 +37,17 @@ type Match = {
 	folder: Folder,
 	arena: Model,
 	discs: { BasePart },
+	parrySeen: { number }, -- last logged ParrySeq, same order as discs
 	participants: { Participant },
+	mode: string,
+	isBotMatch: boolean,
 	phase: string,
 	roundId: number,
 	scores: { number },
 	liveAt: number,
 	liveLogged: boolean,
+	suddenLogged: boolean,
+	firstLiveAt: number, -- 0 until the first round starts
 	deadline: number, -- time() at which the current waiting phase ends
 	extended: boolean, -- the load timeout was already extended once
 	exitPos: Vector3,
@@ -49,12 +55,41 @@ type Match = {
 
 type RateWindow = { startedAt: number, count: number }
 
+export type ResultParticipant = {
+	id: number,
+	slot: number,
+	team: number,
+	isBot: boolean,
+	gone: boolean, -- left the match
+	ko: boolean, -- knocked out in the last round
+	koBySlot: number, -- slot whose attack did it, 0 when none (or a forced KO)
+	koBounces: number, -- wall bounces of that attack
+}
+
+-- Handed to onRoundEnded and onMatchEnded. Frozen, because all listeners share it.
+export type Result = {
+	matchName: string,
+	mode: string, -- "1v1"
+	isBotMatch: boolean,
+	roundId: number, -- the round that ended, or the last one of the match
+	winner: number, -- team, 0 for a draw or a cancelled match
+	scores: { number },
+	participants: { ResultParticipant },
+	duration: number, -- seconds since this round (or the first round of the match) went live
+	forfeit: boolean, -- decided because a team left
+	cancelled: boolean, -- nobody won: load timeout, everyone left, ended by request
+}
+
+type Listener = (result: Result) -> ()
+
 local MatchService = {}
 
 local matches: { [string]: Match } = {}
 local matchOfPlayer: { [Player]: Match } = {}
 local arenaTaken: { [number]: boolean } = {}
 local readyWindows: { [Player]: RateWindow } = {}
+local roundListeners: { Listener } = {}
+local matchListeners: { Listener } = {}
 local nextMatchNumber = 1
 local nextRoundId = 1
 local started = false
@@ -87,6 +122,71 @@ end
 local function setPhase(match: Match, phase: string)
 	match.phase = phase
 	match.folder:SetAttribute("Phase", phase)
+end
+
+-- Results --------------------------------------------------------------------
+
+local function addListener(list: { Listener }, fn: Listener): () -> ()
+	table.insert(list, fn)
+	return function()
+		local index = table.find(list, fn)
+		if index then
+			table.remove(list, index)
+		end
+	end
+end
+
+-- Server-only hooks for rewards, quests, streaks, leaderboards and analytics.
+-- Both return a function that removes the listener.
+function MatchService.onRoundEnded(fn: Listener): () -> ()
+	return addListener(roundListeners, fn)
+end
+
+function MatchService.onMatchEnded(fn: Listener): () -> ()
+	return addListener(matchListeners, fn)
+end
+
+-- Deferred: a listener's error or yield never reaches the match loop.
+local function notify(
+	list: { Listener },
+	match: Match,
+	winner: number,
+	since: number,
+	forfeit: boolean,
+	cancelled: boolean
+)
+	if #list == 0 then
+		return
+	end
+	local participants: { ResultParticipant } = {}
+	for i, p in match.participants do
+		local ko = p.root:GetAttribute("KO") == true and p.root:GetAttribute("RoundSeen") == match.roundId
+		participants[i] = table.freeze({
+			id = p.id,
+			slot = p.slot,
+			team = p.team,
+			isBot = p.player == nil,
+			gone = p.gone,
+			ko = ko,
+			koBySlot = if ko then (p.root:GetAttribute("KOBySlot") :: number?) or 0 else 0,
+			koBounces = if ko then (p.root:GetAttribute("KOBounces") :: number?) or 0 else 0,
+		})
+	end
+	local result: Result = table.freeze({
+		matchName = match.name,
+		mode = match.mode,
+		isBotMatch = match.isBotMatch,
+		roundId = match.roundId,
+		winner = winner,
+		scores = table.freeze(table.clone(match.scores)),
+		participants = table.freeze(participants),
+		duration = if since > 0 then math.max(0, time() - since) else 0,
+		forfeit = forfeit,
+		cancelled = cancelled,
+	})
+	for _, fn in list do
+		task.defer(fn, result)
+	end
 end
 
 -- Building -------------------------------------------------------------------
@@ -135,8 +235,9 @@ local function flatLook(cframe: CFrame): Vector3
 	return if look.Magnitude > 0.001 then look.Unit else Vector3.new(0, 0, -1)
 end
 
--- Starts a 1v1 against a standing bot. Returns the match name, or nil and a reason.
-function MatchService.startBotMatch(player: Player): (string?, string?)
+-- Starts a 1v1 against a bot. Difficulty 1..3 (default 1); with brain = false the bot only stands.
+-- Returns the match name, or nil and a reason.
+function MatchService.startBotMatch(player: Player, difficulty: number?, brain: boolean?): (string?, string?)
 	if not started then
 		return nil, "service not started"
 	end
@@ -168,7 +269,8 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 	local arena = arenaTemplate:Clone()
 	arena.Name = name
 	arena.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
-	arena:PivotTo(CFrame.new(Config.ArenaOrigin + Vector3.new((arenaIndex - 1) * Config.ArenaSpacing, 0, 0)))
+	local center = Config.ArenaOrigin + Vector3.new((arenaIndex - 1) * Config.ArenaSpacing, 0, 0)
+	arena:PivotTo(CFrame.new(center))
 	local groundY = floorTop(arena)
 	local discY = groundY + Config.DiscHeight
 
@@ -179,7 +281,7 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 	for slot = 1, SLOT_COUNT do
 		local marker = (arena :: any).Spawns["Spawn" .. slot]
 		local cframe: CFrame = if marker:IsA("Attachment") then marker.WorldCFrame else marker.CFrame
-		spawnPositions[slot] = Vector3.new(cframe.X, groundY + ROOT_HEIGHT, cframe.Z)
+		spawnPositions[slot] = Vector3.new(cframe.X, groundY + Config.RootHeight, cframe.Z)
 		faces[slot] = flatLook(cframe)
 		folder:SetAttribute("Spawn" .. slot, spawnPositions[slot])
 		folder:SetAttribute("Face" .. slot, faces[slot])
@@ -199,6 +301,7 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 			humanoid = humanoid,
 			ready = false,
 			gone = false,
+			missSeen = (root:GetAttribute("ParryMissSeq") :: number?) or 0, -- keeps counting across matches
 		},
 		{
 			slot = 2,
@@ -210,6 +313,7 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 			humanoid = (bot :: any).Humanoid,
 			ready = true,
 			gone = false,
+			missSeen = 0,
 		},
 	}
 
@@ -217,6 +321,7 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 	discsModel.Name = "Discs"
 	discsModel.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 	local discs: { BasePart } = {}
+	local parrySeen: { number } = {}
 	for _, p in participants do
 		folder:SetAttribute("Slot" .. p.slot, p.id)
 		folder:SetAttribute("Team" .. p.slot, p.team)
@@ -224,6 +329,7 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 		local disc = createDisc(p.slot, Vector3.new(at.X, discY, at.Z))
 		disc.Parent = discsModel
 		table.insert(discs, disc)
+		table.insert(parrySeen, 0)
 	end
 	discsModel.Parent = folder
 
@@ -240,6 +346,8 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 	folder:SetAttribute("DiscY", discY)
 	folder:SetAttribute("WallCount", countWalls(arena))
 	folder:SetAttribute("Winner", 0)
+	local botLevel = BotBrain.sanitizeDifficulty(difficulty)
+	folder:SetAttribute("BotLevel", botLevel)
 
 	local match: Match = {
 		name = name,
@@ -247,12 +355,17 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 		folder = folder,
 		arena = arena,
 		discs = discs,
+		parrySeen = parrySeen,
 		participants = participants,
+		mode = "1v1",
+		isBotMatch = true,
 		phase = "Loading",
 		roundId = roundId,
 		scores = { 0, 0 },
 		liveAt = 0,
 		liveLogged = false,
+		suddenLogged = false,
+		firstLiveAt = 0,
 		deadline = time() + Config.LoadTimeout,
 		extended = false,
 		exitPos = exitPos,
@@ -266,6 +379,17 @@ function MatchService.startBotMatch(player: Player): (string?, string?)
 	arena.Parent = workspace.Arenas
 	BotService.place(bot)
 	folder.Parent = workspace.Matches
+	BotService.startBrain({
+		botId = botId,
+		slot = 2,
+		folder = folder,
+		walls = (arena :: any).Walls,
+		center = center,
+		spawnAt = spawnPositions[2],
+		discs = discs,
+		difficulty = botLevel,
+		enabled = brain ~= false,
+	})
 
 	print(`[DD] {name} start: slot1={player.UserId} slot2={botId} arena={DEFAULT_ARENA}`)
 	return name, nil
@@ -280,6 +404,10 @@ local function beginRound(match: Match, extraDelay: number)
 	local suddenAt = liveAt + Config.SuddenDeathAfter
 	match.liveAt = liveAt
 	match.liveLogged = false
+	match.suddenLogged = false
+	if match.firstLiveAt == 0 then
+		match.firstLiveAt = liveAt
+	end
 	local folder = match.folder
 	folder:SetAttribute("LiveAt", liveAt)
 	folder:SetAttribute("SuddenAt", suddenAt)
@@ -294,15 +422,17 @@ local function beginClosing(match: Match)
 	setPhase(match, "Closing")
 end
 
-local function finish(match: Match, winner: number)
+local function finish(match: Match, winner: number, forfeit: boolean)
 	match.folder:SetAttribute("Winner", winner)
 	print(`[DD] {match.name} over: team {winner} wins {match.scores[1]}-{match.scores[2]}`)
 	beginClosing(match)
+	notify(matchListeners, match, winner, match.firstLiveAt, forfeit, false)
 end
 
 local function cancel(match: Match, reason: string)
 	print(`[DD] {match.name} cancelled: {reason}`)
 	beginClosing(match)
+	notify(matchListeners, match, 0, match.firstLiveAt, false, true)
 end
 
 local function decidedWinner(match: Match): number
@@ -348,11 +478,11 @@ local function checkForfeit(match: Match): boolean
 	end
 	local decided = decidedWinner(match)
 	if decided ~= 0 then
-		finish(match, decided)
+		finish(match, decided, false)
 	elseif stay1 then
-		finish(match, 1)
+		finish(match, 1, true)
 	elseif stay2 then
-		finish(match, 2)
+		finish(match, 2, true)
 	else
 		cancel(match, "everyone left")
 	end
@@ -385,6 +515,25 @@ local function stepLoading(match: Match)
 	end
 end
 
+-- Console lines for parries. Compares counters, so nothing is built on quiet frames.
+local function logParries(match: Match)
+	for i, disc in match.discs do
+		local seq = (disc:GetAttribute("ParrySeq") :: number?) or 0
+		if seq ~= match.parrySeen[i] then
+			match.parrySeen[i] = seq
+			local speed = math.round((disc:GetAttribute("Speed") :: number?) or 0)
+			print(`[DD] {match.name} parry ok: slot {disc:GetAttribute("AttackSlot")} speed {speed}`)
+		end
+	end
+	for _, p in match.participants do
+		local seq = (p.root:GetAttribute("ParryMissSeq") :: number?) or 0
+		if seq ~= p.missSeen then
+			p.missSeen = seq
+			print(`[DD] {match.name} parry miss: slot {p.slot}`)
+		end
+	end
+end
+
 local function stepRound(match: Match)
 	if time() < match.liveAt then
 		return
@@ -392,6 +541,11 @@ local function stepRound(match: Match)
 	if not match.liveLogged then
 		match.liveLogged = true
 		print(`[DD] {match.name} round {match.roundId} live`)
+	end
+	logParries(match)
+	if not match.suddenLogged and MatchState.isSudden(match.folder) then
+		match.suddenLogged = true
+		print(`[DD] {match.name} sudden death`)
 	end
 	local out1, out2 = true, true
 	for _, p in match.participants do
@@ -406,10 +560,11 @@ local function stepRound(match: Match)
 	if not out1 and not out2 then
 		return
 	end
+	local team = 0
 	if out1 and out2 then
 		print(`[DD] {match.name} round {match.roundId} draw`)
 	else
-		local team = if out1 then 2 else 1
+		team = if out1 then 2 else 1
 		match.scores[team] += 1
 		match.folder:SetAttribute("Score" .. team, match.scores[team])
 		print(
@@ -418,6 +573,7 @@ local function stepRound(match: Match)
 	end
 	match.deadline = time() + Config.RoundEndPause
 	setPhase(match, "RoundEnd")
+	notify(roundListeners, match, team, match.liveAt, false, false)
 end
 
 local function stepRoundEnd(match: Match)
@@ -426,7 +582,7 @@ local function stepRoundEnd(match: Match)
 	end
 	local winner = decidedWinner(match)
 	if winner ~= 0 then
-		finish(match, winner)
+		finish(match, winner, false)
 		return
 	end
 	match.roundId = takeRoundId()
@@ -438,7 +594,7 @@ local function hasReturned(match: Match, p: Participant): boolean
 		return true -- bots are deleted, and a respawned character is already in the lobby
 	end
 	local offset = (p.root.Position - match.exitPos) * Vector3.new(1, 0, 1)
-	return offset.Magnitude <= EXIT_RADIUS
+	return offset.Magnitude <= Config.ExitRadius
 end
 
 local function cleanup(match: Match)
@@ -549,6 +705,21 @@ function MatchService.endMatch(matchName: string): boolean
 		cancel(match, "ended by request")
 	end
 	return true
+end
+
+-- Switches the bots of a match on or off. Off means standing still.
+function MatchService.setBotBrain(matchName: string, enabled: boolean): boolean
+	local match = matches[matchName]
+	if not match then
+		return false
+	end
+	local found = false
+	for _, p in match.participants do
+		if p.player == nil and BotService.setBrainEnabled(p.id, enabled) then
+			found = true
+		end
+	end
+	return found
 end
 
 local function describe(match: Match): string

@@ -1,5 +1,5 @@
 --!strict
--- Throwing, flight, wall bounces, hits and the return. A disc is an anchored part moved by hand:
+-- Throwing, flight, wall bounces, parries, hits and the return. A disc is an anchored part moved by hand:
 -- the walls are found with a sphere cast, so both sides compute the same path.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,7 +8,10 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local DiscMath = require(script.Parent.DiscMath)
+local Inputs = require(script.Parent.Inputs)
 local MatchState = require(script.Parent.MatchState)
+local Movement = require(script.Parent.Movement)
+local Rules = require(script.Parent.Rules)
 local ServerIntents = require(script.Parent.ServerIntents)
 
 -- A disc this far from its owner's spawn has escaped (missing wall): call it back.
@@ -20,10 +23,11 @@ type FlightContext = {
 	match: Folder?,
 	attackSlot: number,
 	hitRoot: BasePart?,
+	parrySlot: number, -- slot that parried, 0 for a plain hit
 }
 
 -- Scratch values for a single call into DiscMath. Never read across steps.
-local flight: FlightContext = { params = nil, match = nil, attackSlot = 0, hitRoot = nil }
+local flight: FlightContext = { params = nil, match = nil, attackSlot = 0, hitRoot = nil, parrySlot = 0 }
 
 local wallParams: { [Instance]: RaycastParams } = setmetatable({}, { __mode = "k" }) :: any
 
@@ -47,7 +51,6 @@ Discs.Actions = {
 		Keys = {},
 		Scriptable = { "AimBinding" },
 	},
-	-- Declared now, read from M2 on.
 	{
 		Name = "ParryAction",
 		Type = Enum.InputActionType.Bool,
@@ -58,11 +61,6 @@ Discs.Actions = {
 
 local function bump(inst: Instance, name: string, amount: number)
 	inst:SetAttribute(name, (inst:GetAttribute(name) or 0) + amount)
-end
-
-local function readAction(context: Instance, name: string): any
-	local action = context:FindFirstChild(name) :: InputAction?
-	return if action then action:GetState() else nil
 end
 
 local function getWallParams(match: Folder): RaycastParams?
@@ -96,12 +94,15 @@ local function castWalls(
 	return hit.Distance, hit.Normal
 end
 
--- First enemy touched on this piece of the path. Only the server decides hits.
+-- First enemy who parries or is touched on this piece of the path. An open parry window beats a hit.
+-- Parries are predicted for the local character; only the server decides hits.
 local function visitTargets(ctx: FlightContext, from: Vector3, to: Vector3): number?
 	local match = ctx.match
-	if match == nil or not RunService:IsServer() then
+	if match == nil then
 		return nil
 	end
+	local isServer = RunService:IsServer()
+	local now = time()
 	local attackTeam = MatchState.teamOf(match, ctx.attackSlot)
 	local best: number? = nil
 	for slot = 1, MatchState.MAX_SLOTS do
@@ -113,10 +114,19 @@ local function visitTargets(ctx: FlightContext, from: Vector3, to: Vector3): num
 		if root == nil or root:GetAttribute("KO") == true then
 			continue
 		end
-		local t = DiscMath.hitFraction(from, to, root.Position, Config.HitRadius)
+		if RunService:GetPredictionStatus(root) == Enum.PredictionStatus.None then
+			continue
+		end
+		local parries = Rules.isParryOpen(now, root:GetAttribute("ParryUntil") or 0)
+		if not parries and not isServer then
+			continue
+		end
+		local radius = if parries then Config.ParryRadius else Config.HitRadius
+		local t = DiscMath.hitFraction(from, to, root.Position, radius)
 		if t and (best == nil or t < best) then
 			best = t
 			ctx.hitRoot = root
+			ctx.parrySlot = if parries then slot else 0
 		end
 	end
 	return best
@@ -124,6 +134,19 @@ end
 
 local function moveDisc(disc: BasePart, position: Vector3)
 	disc.CFrame = CFrame.new(position)
+end
+
+-- Start point of a disc leaving `root` towards `dir`. Same rule for throws and parries.
+local function launchFrom(params: RaycastParams, root: BasePart, dir: Vector3, discY: number): Vector3
+	flight.params = params
+	local from = Vector3.new(root.Position.X, discY, root.Position.Z)
+	return DiscMath.launchPoint(flight, from, dir, Config.ThrowOffset, Config.DiscRadius, Config.WallSkin, castWalls)
+end
+
+local function knockOut(root: BasePart, bySlot: number, bounces: number)
+	root:SetAttribute("KO", true)
+	root:SetAttribute("KOBySlot", bySlot)
+	root:SetAttribute("KOBounces", bounces)
 end
 
 -- Throws the disc of `slot` if the rules allow it now. Shared by players, bots and debug hooks.
@@ -143,72 +166,137 @@ function Discs.tryThrow(match: Folder, slot: number, root: BasePart, dir: Vector
 	if RunService:GetPredictionStatus(disc) == Enum.PredictionStatus.None then
 		return false
 	end
-	flight.params = params
-	local from = Vector3.new(root.Position.X, discY, root.Position.Z)
-	local start =
-		DiscMath.launchPoint(flight, from, dir, Config.ThrowOffset, Config.DiscRadius, Config.WallSkin, castWalls)
-	moveDisc(disc, start)
+	local speed, maxBounces = Rules.throwStats(MatchState.isSudden(match))
+	moveDisc(disc, launchFrom(params, root, dir, discY))
 	disc:SetAttribute("State", "Flying")
 	disc:SetAttribute("AttackSlot", slot)
 	disc:SetAttribute("Dir", dir)
-	disc:SetAttribute("Speed", math.min(Config.DiscSpeed, Config.MaxDiscSpeed))
+	disc:SetAttribute("Speed", speed)
 	disc:SetAttribute("Bounces", 0)
-	disc:SetAttribute("MaxBounces", Config.MaxBounces)
+	disc:SetAttribute("MaxBounces", maxBounces)
 	bump(disc, "ThrowSeq", 1)
 	return true
 end
 
+-- Opens the parry window if the rules allow it now.
+function Discs.tryParry(match: Folder, root: BasePart): boolean
+	local now = time()
+	if not MatchState.canAct(match, root) or not Rules.isReady(now, root:GetAttribute("ParryReadyAt") or 0) then
+		return false
+	end
+	local untilAt, readyAt = Rules.startParry(now)
+	root:SetAttribute("ParryUntil", untilAt)
+	root:SetAttribute("ParryReadyAt", readyAt)
+	return true
+end
+
+-- One step of throw wind-up and parry window, shared by players and bots.
+function Discs.stepActions(
+	match: Folder?,
+	slot: number?,
+	root: BasePart,
+	aim: Vector3,
+	wantThrow: boolean,
+	wantParry: boolean
+)
+	local now = time()
+	local throwAt = root:GetAttribute("ThrowAt") or 0
+	local parryUntil = root:GetAttribute("ParryUntil") or 0
+	if match == nil or slot == nil or not MatchState.canAct(match, root) then
+		if throwAt ~= 0 then
+			root:SetAttribute("ThrowAt", 0)
+		end
+		if parryUntil ~= 0 then
+			root:SetAttribute("ParryUntil", 0) -- cut short by a KO or the round end: not a miss
+		end
+		return
+	end
+
+	if Rules.isDue(now, parryUntil) then
+		root:SetAttribute("ParryUntil", 0)
+		if RunService:IsServer() then
+			bump(root, "ParryMissSeq", 1)
+		end
+	end
+	if wantParry then
+		Discs.tryParry(match, root)
+	end
+
+	if throwAt == 0 and wantThrow then
+		local disc = MatchState.getDisc(match, slot)
+		if disc and disc:GetAttribute("State") == "Held" then
+			throwAt = Rules.windupEnd(now)
+		end
+	end
+	if Rules.isDue(now, throwAt) then
+		throwAt = 0
+		Discs.tryThrow(match, slot, root, aim)
+	end
+	root:SetAttribute("ThrowAt", throwAt)
+end
+
 -- Server guard only: applies the debug one-shots of one participant.
-function Discs.applyForced(match: Folder, slot: number, root: BasePart, intent: ServerIntents.Intent)
+function Discs.applyForced(
+	match: Folder,
+	slot: number,
+	humanoid: Humanoid,
+	root: BasePart,
+	intent: ServerIntents.Intent
+)
 	if intent.forceThrow then
 		Discs.tryThrow(match, slot, root, DiscMath.sanitizeAim(intent.forceThrow, root.CFrame.LookVector))
 	end
+	if intent.forceParry then
+		Discs.tryParry(match, root)
+	end
+	if intent.forceDash then
+		Movement.tryDash(match, humanoid, root, intent.forceDashDir)
+	end
 	if intent.forceKO and MatchState.canAct(match, root) then
-		root:SetAttribute("KO", true)
+		knockOut(root, 0, 0)
 	end
 end
 
 function Discs.SimulatePlayer(
 	player: Player,
-	_humanoid: Humanoid,
+	humanoid: Humanoid,
 	root: BasePart,
 	context: Instance,
 	_deltaTime: number
 )
-	local held = readAction(context, "ThrowAction") == true
-	local touchHeld = readAction(context, "TouchThrowAction") == true
-	local pressed = held and root:GetAttribute("ThrowWasHeld") ~= true
-	local released = not touchHeld and root:GetAttribute("TouchThrowWasHeld") == true
-	local throwAt = root:GetAttribute("ThrowAt") or 0
-	local now = time()
+	local held = Inputs.read(context, "ThrowAction") == true
+	local touchHeld = Inputs.read(context, "TouchThrowAction") == true
+	local parryHeld = Inputs.read(context, "ParryAction") == true
+	local wantThrow = (held and root:GetAttribute("ThrowWasHeld") ~= true)
+		or (not touchHeld and root:GetAttribute("TouchThrowWasHeld") == true)
+	local wantParry = parryHeld and root:GetAttribute("ParryWasHeld") ~= true
 
 	local match, slot = MatchState.findByParticipant(player.UserId)
-	if match and slot and MatchState.canAct(match, root) then
-		if throwAt == 0 and (pressed or released) then
-			local disc = MatchState.getDisc(match, slot)
-			if disc and disc:GetAttribute("State") == "Held" then
-				throwAt = now + Config.ThrowWindup
-			end
-		end
-		if throwAt > 0 and now >= throwAt then
-			throwAt = 0
-			local aim = DiscMath.sanitizeAim(readAction(context, "AimAction"), root.CFrame.LookVector)
-			Discs.tryThrow(match, slot, root, aim)
-		end
-	else
-		throwAt = 0
-	end
+	Discs.stepActions(match, slot, root, Inputs.readAim(context, root), wantThrow, wantParry)
 
 	root:SetAttribute("ThrowWasHeld", held)
 	root:SetAttribute("TouchThrowWasHeld", touchHeld)
-	root:SetAttribute("ThrowAt", throwAt)
+	root:SetAttribute("ParryWasHeld", parryHeld)
 
 	if RunService:IsServer() then
 		local intent = ServerIntents.take(player.UserId)
 		if intent and match and slot then
-			Discs.applyForced(match, slot, root, intent)
+			Discs.applyForced(match, slot, humanoid, root, intent)
 		end
 	end
+end
+
+-- The disc becomes the parrying player's attack and leaves from their hand.
+local function parryDisc(match: Folder, disc: BasePart, params: RaycastParams, slot: number, root: BasePart)
+	local dir = Inputs.aimOf(MatchState.idOf(match, slot), root)
+	moveDisc(disc, launchFrom(params, root, dir, disc.Position.Y))
+	disc:SetAttribute("AttackSlot", slot)
+	disc:SetAttribute("Dir", dir)
+	disc:SetAttribute("Speed", Rules.parriedSpeed(disc:GetAttribute("Speed") or 0))
+	disc:SetAttribute("Bounces", 0)
+	bump(disc, "ParrySeq", 1)
+	root:SetAttribute("ParryUntil", 0)
+	root:SetAttribute("ParryReadyAt", time())
 end
 
 local function startReturn(disc: BasePart)
@@ -227,6 +315,7 @@ local function simulateFlying(match: Folder, disc: BasePart, deltaTime: number)
 	flight.match = if MatchState.isLive(match) then match else nil -- no hits after the round ended
 	flight.attackSlot = disc:GetAttribute("AttackSlot") or 0
 	flight.hitRoot = nil
+	flight.parrySlot = 0
 	local position, newDir, newBounces, outcome = DiscMath.advance(
 		flight,
 		disc.Position,
@@ -247,8 +336,10 @@ local function simulateFlying(match: Folder, disc: BasePart, deltaTime: number)
 	end
 
 	local hitRoot = flight.hitRoot
-	if outcome == "Hit" and hitRoot then
-		hitRoot:SetAttribute("KO", true)
+	if outcome == "Hit" and hitRoot and flight.parrySlot > 0 then
+		parryDisc(match, disc, params, flight.parrySlot, hitRoot)
+	elseif outcome == "Hit" and hitRoot then
+		knockOut(hitRoot, flight.attackSlot, newBounces)
 		bump(disc, "HitSeq", 1)
 		startReturn(disc)
 	elseif outcome == "Returning" then

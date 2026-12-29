@@ -5,7 +5,7 @@
 local RunService = game:GetService("RunService")
 
 export type BotIntent = {
-	move: Vector3?,
+	move: Vector3?, -- world direction; its length (0..1) scales the walk speed
 	aim: Vector3?,
 	throw: boolean?,
 	parry: boolean?,
@@ -22,9 +22,13 @@ export type Intent = {
 	dash: boolean?,
 	forceThrow: Vector3?,
 	forceKO: boolean?,
+	forceParry: boolean?,
+	forceDash: boolean?,
+	forceDashDir: Vector3?,
 }
 
 local intents: { [number]: Intent } = {}
+local taken: Intent = {} -- reused by take(), so no table is made per step
 
 local ServerIntents = {}
 
@@ -62,18 +66,45 @@ function ServerIntents.forceKO(id: number)
 	end
 end
 
+function ServerIntents.forceParry(id: number)
+	if RunService:IsServer() then
+		getOrCreate(id).forceParry = true
+	end
+end
+
+-- Without a direction: the way the participant moves, or faces when standing still.
+function ServerIntents.forceDash(id: number, dir: Vector3?)
+	if RunService:IsServer() then
+		local stored = getOrCreate(id)
+		stored.forceDash = true
+		stored.forceDashDir = dir
+	end
+end
+
+-- Forgets a participant. Call it when a bot is deleted.
+function ServerIntents.clear(id: number)
+	intents[id] = nil
+end
+
 -- Simulation side. One caller per participant and step: one-shot fields are gone afterwards.
+-- The returned table is only valid until the next call.
 function ServerIntents.take(id: number): Intent?
-	local intent = intents[id]
-	if intent == nil then
+	local stored = intents[id]
+	if stored == nil then
 		return nil
 	end
-	if intent.move or intent.aim then
-		intents[id] = { move = intent.move, aim = intent.aim }
+	table.clear(taken :: any)
+	for key, value in stored :: any do
+		(taken :: any)[key] = value
+	end
+	if stored.move or stored.aim then
+		table.clear(stored :: any)
+		stored.move = taken.move
+		stored.aim = taken.aim
 	else
 		intents[id] = nil
 	end
-	return intent
+	return taken
 end
 
 return ServerIntents

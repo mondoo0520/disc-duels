@@ -366,3 +366,42 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 | 리드 | `ReplicatedStorage.Shared.*` |
 
 `Client.Main`은 C1이 고친다. C2의 컨트롤러 이름(`Effects`, `Audio`)을 C1이 시작 목록에 넣는다. 모듈이 없으면 건너뛰게 짠다.
+
+### 13.7 M2를 만들며 정해진 것 (시뮬레이션)
+
+- 새 모듈: `Simulation.Rules`(받아치기, 대시, 예비 동작, 서든데스의 순수 계산), `Simulation.Inputs`(액션과 조준 읽기). 테스트는 `ServerStorage.Tests.RulesTests`, `SimulationTests`.
+- `ServerIntents.clear(id)`: 참가자의 의도를 지운다. 봇을 지울 때 B가 부른다.
+- `setBot`의 `move`는 방향이고 길이(0~1)가 걷기 속도 배율이다. `move`와 `aim`은 다음 `setBot`까지 유지된다. 멈추려면 `setBot(id, {})`. `throw`, `parry`, `dash`는 한 번 읽히면 지워진다.
+- `forceParry`, `forceDash`는 재사용 대기를 지킨다. `forceThrow`는 예비 동작 없이 바로 나간다.
+- 받아치기 창이 KO나 라운드 종료로 끊기면 실패로 세지 않는다 (`ParryMissSeq` 그대로).
+- 받아친 원반의 `MaxBounces`는 던질 때 값 그대로다.
+- 대시가 끝나는 스텝에 수평 속도를 걷기 속도까지 줄인다.
+- `Humanoid.WalkSpeed`와 `AutoRotate`는 `Simulation.Movement`만 쓴다. 매치 중에는 `AutoRotate`가 꺼지고 몸은 루트 `CFrame` 회전으로 돈다.
+- 봇 루트의 `BotMove`, `BotAim`, `BotThrow`, `BotParry`, `BotDash`는 시뮬레이션이 쓰는 내부 값이다. 다른 파트는 쓰지 않는다.
+- 재사용 대기 읽는 법(클라이언트): `ParryReadyAt`, `DashReadyAt`은 시뮬레이션 시각이라 다른 시계와 비교하지 않는다. 값이 크게 늘면 타이머 시작, 줄면(환불, 라운드 초기화) 해제.
+- Edit에서 `require`는 옛 모듈을 캐시한다. 테스트는 `loadstring(스크립트.Source)`나 복제본으로 돌린다.
+
+### 13.8 M2를 만들며 정해진 것 (클라이언트)
+
+- 새 모듈: `Controllers.Camera`, `UI.TouchButtons`, `Input.Abilities`(재사용 타이머), `Input.AimPreview`, `Hud.Kit`(색·크기 상수와 아이콘. M3의 UI 키트가 여기서 시작한다), `DiscView.DiscPatterns`, `DiscView.TrailStyles`, `DiscView.Threat`, `Controllers.Effects`, `Effects.KoStyles`, `Controllers.Audio`.
+- 꾸미기 항목을 더하는 곳: 원반 무늬는 `DiscPatterns`의 `PATTERNS`, 궤적은 `TrailStyles`의 `STYLES`, KO 이펙트는 `KoStyles`. 함수 하나씩 넣는다. 테두리, 기본 궤적, 후광, 경고색은 스킨 코드 밖에 있고 무늬는 지름의 78% 안으로 잘린다.
+- `look` 필드: 원반 `body`, `accent`(없어도 됨), `material`, `pattern`. 궤적 `style`. KO `style`, `colors`(없어도 됨, 4개 이하).
+- 매치 동안 로컬 `Player`의 카메라 속성을 바꾸고 끝나면 되돌린다: 줌 11 고정, `DevEnableMouseLock` 끔, 카메라 모드 Classic. 캐릭터와 Humanoid에는 쓰지 않는다.
+- 마우스 잠금은 라운드 사이에도 유지하고 매치 승패가 정해지면 푼다.
+- 계약에 없던 연출: KO 터짐 뒤 다음 라운드까지 몸을 숨긴다(내 화면에서만). 경고 때 내 몸이 옅게 물든다. 원반 둘레에 납작한 후광이 있다(모든 스킨 같은 크기).
+- 무승부와 기권에는 "KO 이펙트" 줄이 뜨지 않는다. 강제 KO는 기본 이름이 뜬다.
+- 소리는 `Workspace.ClientAudio`, 이펙트는 `Workspace.ClientFx`에 둔다.
+- `Spawn1`~`4`, `Face1`~`4`는 새 `RoundId`보다 늦지 않게 적혀 있어야 한다 (카메라가 라운드 시작에 읽는다).
+- 지역 상수로 남은 것: `Camera`의 어깨 오프셋 2.2 / 0.8, 거리 11, 라운드 시작 각도 -9도. `Effects`의 `KO_MIN_SIZE` 9.
+
+### 13.9 M2를 만들며 정해진 것 (서버와 리드)
+
+- 새 모듈: `Server.Services.BotBrain`(봇 판단 순수 함수. 테스트는 `ServerStorage.Tests.BotBrainTests`), `Server.Services.EquipService`(`Equip...` Attribute를 쓰는 유일한 곳), `Server.Services.BotAnimator`(봇의 서 있기, 달리기 애니메이션. 서버에서 틀어 모두에게 보인다).
+- 매치 Folder Attribute `BotLevel`(1~3). 봇전이 아니면 없다.
+- `Config.BotLevels`의 항목: `think`, `reaction`, `aimError`, `parryChance`, `throwDelay`, `moveSpeedMul`, `bankChance`, `dodgeChance`, `lead`.
+- 봇의 `reaction`은 "원반이 나를 향하는 것을 알아챈 때부터" 잰다. 받아치기와 회피 대시는 매 프레임 보고, 이동·조준·던지기만 `think` 간격으로 판단한다. 직선이 벽에 막히면 `throwDelay` 뒤 1초까지 더 기다렸다 던진다.
+- 결과 알림의 표: `matchName, mode, isBotMatch, roundId, winner, scores, participants, duration, forfeit, cancelled`. 참가자는 `id, slot, team, isBot, gone, ko, koBySlot, koBounces`. 읽기 전용이다.
+- M4에서 보상을 붙일 때: 취소된 매치도 `onMatchEnded`가 `cancelled = true, winner = 0`으로 온다 (걸러야 한다). 기권으로 끊긴 라운드는 `onRoundEnded`가 오지 않는다. `duration`은 첫 라운드가 풀린 때부터이고 라운드 사이 쉬는 시간이 들어간다.
+- M2에는 클라이언트가 꾸미기를 바꾸는 Remote가 없다. 디버그 훅 `SetEquip`만 있다. M4에서 가진 것인지 검사하는 Remote를 넣는다.
+- 카메라 모드(Classic)와 시프트 락 끄기는 `StarterPlayer` 속성으로 정해 둔다. 게임 스크립트는 그 속성을 쓸 수 없다.
+- 경기장 시작 자리는 뒷벽 안쪽 면에서 10스터드 이상 띄운다 (카메라 거리 11).

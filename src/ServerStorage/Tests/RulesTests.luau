@@ -1,0 +1,94 @@
+--!strict
+-- Logic tests for Simulation.Rules. Running this source returns { passed, failed, messages }.
+-- In Edit: loadstring(game.ServerStorage.Tests.RulesTests.Source)()
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+-- Edit mode caches required modules, so both are loaded fresh: Config from a clone, Rules on top of it.
+local Config = require(ReplicatedStorage.Shared.Config:Clone()) :: typeof(require(ReplicatedStorage.Shared.Config))
+local chunk = assert((loadstring :: any)(ReplicatedStorage.Simulation.Rules.Source, "Rules"))
+local env = setmetatable({
+	require = function()
+		return Config
+	end,
+}, { __index = (getfenv :: any)() })
+local Rules = (setfenv :: any)(chunk, env)() :: typeof(require(ReplicatedStorage.Simulation.Rules))
+
+local result = { passed = 0, failed = 0, messages = {} :: { string } }
+
+local function check(name: string, ok: boolean, detail: any?)
+	if ok then
+		result.passed += 1
+	else
+		result.failed += 1
+		table.insert(result.messages, name .. ": " .. tostring(detail))
+	end
+end
+
+local function near(a: number, b: number): boolean
+	return math.abs(a - b) < 1e-6
+end
+
+local STEP = 1 / Config.StepHz
+local NOW = 1000
+
+-- Timers
+check("0 is no timer", not Rules.isDue(NOW, 0))
+check("timer not due", not Rules.isDue(NOW, NOW + STEP))
+check("timer due", Rules.isDue(NOW, NOW))
+check("rounding noise is forgiven", Rules.isDue(NOW - 1e-6, NOW) and Rules.isReady(NOW - 1e-6, NOW))
+
+-- Wind-up takes a whole number of steps, however the clock was added up
+do
+	local now = NOW
+	local throwAt = Rules.windupEnd(now)
+	local steps = 0
+	while not Rules.isDue(now, throwAt) and steps < 100 do
+		now += STEP
+		steps += 1
+	end
+	local expected = math.ceil(Config.ThrowWindup / STEP - 1e-3)
+	check("wind-up steps", steps == expected, steps .. " vs " .. expected)
+end
+
+-- Parry window and lockout
+local untilAt, readyAt = Rules.startParry(NOW)
+check("window length", near(untilAt - NOW, Config.ParryWindow), untilAt)
+check("lockout after the window", near(readyAt - untilAt, Config.ParryPenalty), readyAt)
+check("window open at once", Rules.isParryOpen(NOW, untilAt))
+check("window open near the end", Rules.isParryOpen(untilAt - STEP, untilAt))
+check("window closed at the end", not Rules.isParryOpen(untilAt, untilAt))
+check("no window without a press", not Rules.isParryOpen(NOW, 0))
+check("locked during the window", not Rules.isReady(untilAt, readyAt))
+check("locked just before the end", not Rules.isReady(readyAt - STEP, readyAt))
+check("ready after the lockout", Rules.isReady(readyAt, readyAt))
+check("refund is ready at once", Rules.isReady(NOW, NOW))
+
+-- Parry speed adds up and stops at the cap
+do
+	local speed = Rules.throwStats(false)
+	check("first parry", near(Rules.parriedSpeed(speed), Config.DiscSpeed * Config.ParrySpeedMul))
+	local grows = true
+	for _ = 1, 50 do
+		local faster = Rules.parriedSpeed(speed)
+		grows = grows and (faster > speed or faster == Config.MaxDiscSpeed)
+		speed = faster
+	end
+	check("speed grows to the cap", grows and speed == Config.MaxDiscSpeed, speed)
+end
+
+-- Sudden death
+do
+	local speed, bounces = Rules.throwStats(false)
+	check("normal throw", speed == Config.DiscSpeed and bounces == Config.MaxBounces)
+	local suddenSpeed, suddenBounces = Rules.throwStats(true)
+	check("sudden speed", near(suddenSpeed, math.min(Config.DiscSpeed * Config.SuddenSpeedMul, Config.MaxDiscSpeed)))
+	check("sudden bounces", suddenBounces == Config.SuddenMaxBounces and suddenBounces > bounces, suddenBounces)
+end
+
+-- Dash
+local endsAt, dashReadyAt = Rules.startDash(NOW)
+check("dash length", near(endsAt - NOW, Config.DashTime))
+check("dash cooldown counts from the press", near(dashReadyAt - NOW, Config.DashCooldown))
+
+return result
