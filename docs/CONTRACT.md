@@ -534,3 +534,77 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - 흔들림 세기는 `Client.Controllers.Camera`의 함수 하나로 넣는다: `Camera.addShake(strength: number, duration: number)`, `Camera.addPunch(direction: Vector3, strength: number)`. 세기에는 상한을 두고, 설정창(M5)이 끌 수 있게 배율 변수 하나를 둔다.
 - 내 공격과 상대 공격의 색 구분, 경고색, 화면 가운데 60%를 비우는 규칙은 그대로 지킨다. 화면 전체를 덮는 번쩍임은 0.1초를 넘기지 않는다.
 - 본 영상의 주소와 가져온 점은 `docs/research-dev/feel-notes.md`에 적는다.
+
+### 14.12 구조물 윤곽 (사용자 지정, 2026-12-29)
+
+구조물이 색과 크기만 다른 파트 덩어리로 보이면 안 된다. 아래 구조물은 리드가 Blender로 직접 모델링해 얹는다 (Blender는 리드만 몬다. `AGENTS.md` 6절).
+
+| 이름 | 어디에 | 윤곽 | 크기 (스터드, 폭×깊이×높이) |
+|---|---|---|---|
+| `Kiosk` | `Workspace.Lobby.Shop.Kiosk` | 굽은 계산대 위로 기울어진 큰 원반 지붕 | 12×8×13 |
+| `ShopBoard` | `Lobby.Boards.DailyShop` | 낮은 받침에서 솟은 비대칭 날개 둘과 위쪽 호. 16×9 화면을 품는다 | 24×4×17 |
+| `RankBoard` | `Lobby.Boards.Leaderboard` | 3단 시상대와 높은 기둥, 꼭대기 고리. 12×9 화면 | 16×6×21 |
+| `Gate1v1` | 패드 `Duel1`~`Duel4` | 엇갈려 교차하는 뿔 두 개 | 10×3×12 |
+| `Gate2v2` | 패드 `Team1`, `Team2` | 나란한 고리 둘을 가로대로 이은 넓은 아치 | 16×4×12 |
+| `GateBot` | 패드 `Bot1`, `Bot2` | 톱니가 난 반 고리와 각진 발 | 10×3×11 |
+| `GatePractice` | 패드 `Practice` | 세 겹 과녁 고리와 삼발이 받침 | 8×5×11 |
+| `Landmark` | 로비 가운데 근처 | 계단 받침 위에 비스듬히 선 큰 원반과 감아 내려오는 리본 | 16×16×26 |
+| `Pylon` | 로비 테두리에 반복 | 위로 좁아지는 지느러미 기둥과 뜬 고리 | 3×2×12 |
+| `OpenTower` | 경기장 `Open` 모서리 바깥 | 기울어진 조명탑과 넓은 등 머리 | 6×6×30 |
+| `OpenStand` | `Open` 긴 변 바깥 | 낮은 계단식 관중석 조각 | 24×8×7 |
+| `PillarCrown` | `Pillars`의 기둥 위 | 벌어진 고리와 갈래 여섯 | 지름 기둥+2, 높이 3 |
+| `PillarArch` | `Pillars` 모서리 바깥 | 한쪽이 부서진 아치 | 14×4×20 |
+| `AngleShard` | `Angles` 모서리 바깥 | 기울어진 수정 기둥 다섯 덩어리 | 12×12×22 |
+| `AngleCap` | `Angles`의 벽 위 | 톱날 모양 덮개 | 8×2×2.5 (길이로 늘린다) |
+| `BotHelmet` | 봇 머리 | 눈 가리개와 위 지느러미, 옆 원반 | 1.7×1.7×1.7 |
+
+- **판정은 그대로다.** 경기장의 `Walls`와 `Floor`는 상자와 원기둥 그대로 두고, 모델은 `Decor`에만 둔다. 벽 윗면보다 위나 경기장 바깥에 놓고, 원반 높이(바닥 위 3)를 지나는 자리에는 놓지 않는다. 모델 파트는 `CanCollide = false`, `CanQuery = false`, `CanTouch = false`, `Anchored = true`.
+- 로비의 구조물은 사람이 부딪히는 몸통에만 보이지 않는 단순 충돌 상자를 두고, 메시 자체는 충돌이 없다.
+- 메시 하나는 삼각형 20,000개 이하 (Roblox 한도, 2026-12-29 확인). 한 모델은 색 구역별로 2~4개 메시(`Body`, `Trim`, `Accent`, `Glow`)로 나눈다. 색과 재질은 Studio에서 넣는다. `Accent`에 파랑(64,200,255), 주황(255,120,48), 경고색(255,60,90)을 쓰지 않는다.
+- 업로드는 두 묶음(로비, 경기장과 봇)으로 한다. 같은 파일을 다시 올리지 않는다. 에셋 ID는 `PROJECT.md`에 적는다.
+- 인스턴스 예산(경기장 300, 로비 700)에 모델 파트도 든다.
+- 작업 파일은 `art/`에 두고 저장소에 올리지 않는다.
+- 위 표의 크기는 처음 잡은 값이다. 로비 구조물의 실제 높이는 14.13의 시야 상한을 따른다.
+
+### 14.13 첫 묶음에서 정해진 것 (2026-12-30, A·W·C1 보고에서. 리드가 확인한 것만)
+
+**시뮬레이션 (A)**
+
+- `Phase` 값에 `Result`가 더해졌다. `Mode`가 없으면 `"1v1"`로 본다. `Mode`는 매치 Folder에 `Parent`를 주기 전에 적는다.
+- 루트의 새 Attribute (서버만 쓴다): `KOSeq`(원반이나 `forceKO`로 KO될 때마다 1 증가. 라운드 초기화와 부활에도 줄지 않는다), `KOAt`(KO된 시각 `time()`. 라운드 초기화 때 0).
+- `MatchState.isBot(id)`, `MatchState.isPractice(match)`가 생겼다. 시뮬레이션 안의 원반 회수는 `Discs.hold(disc)` 하나다.
+- KO된 사람의 공격(`AttackSlot`)으로 날던 원반은 판정을 잃고 원래 주인에게 돌아간다. 남이 받아친 원반은 계속 난다. `Round` 단계에서만 적용한다.
+- 연습에서 부활해도 `KOBySlot`, `KOBounces`는 다음 KO까지 남는다. 부활한 사람의 원반은 `Held`가 된다.
+- 연습의 맞힘은 봇 루트의 `KOSeq`가 늘었을 때 한 번만 센다: `KOBySlot`이 플레이어 자리이고 `KOBounces == 0`이면 `Hit`, 1 이상이면 `BounceHit`. `KOBySlot == 0`은 디버그 KO라 거른다. 받아치기는 원반의 `ParrySeq`가 늘고 `AttackSlot`이 플레이어 자리일 때 한 번 센다. 지난 값은 루트마다 따로 기억하고, 매치 시작과 루트가 바뀔 때 현재 값으로 맞춘다.
+- 연습도 `RoundId`, `LiveAt`, `LiveAtClock`을 꼭 적는다 (`LiveAt`이 없으면 영영 안 풀린다). 연습에서는 한쪽이 모두 KO여도 `RoundEnd`로 넘기지 않는다.
+- `Result` 동안에는 `RoundId`를 바꾸지 않는다 (바꾸면 모두 시작 자리로 옮겨진다). 재대결은 `RoundId`, `LiveAt`, `SuddenAt`, `Phase = "Round"`를 중간에 쉬지 않고 한 번에 적는다.
+- 연습 봇은 `setBot(id, { aim, throw = true })`만 부르면 느린 원반이 나간다 (속도는 시뮬레이션이 정한다). `move`를 주지 않으면 서 있는다. KO 중에 넣은 `throw`는 버려진다.
+- 받아치기 거리와 맞음 판정은 벽을 보지 않고 거리만 잰다 (M2부터의 규칙. 그대로 둔다).
+- 테스트 수: `DiscMathTests` 40, `RulesTests` 25, `SimulationTests` 113, `BotBrainTests` 54, `WallTests` 14.
+
+**월드 (W)**
+
+- 패드의 판은 Y축으로 돌아가 있다. 위에 섰는지는 판의 로컬 좌표로 판정한다. 판 윗면은 y 0.4, 크기는 1v1 8×8, 2v2 14×8, 봇과 연습 9×9. A와 B의 가장자리 간격은 8이고 판의 Front가 서로를 본다. 패드 `PrimaryPart`는 `SideA`다.
+- `Sign`은 1×1×1 투명 파트로 패드 중심 위 y 10 (연습 9.5)에 있다. `Label` 값: `1v1`, `2v2`, `봇 결투 · 쉬움`, `봇 결투 · 어려움`, `연습장`.
+- 경기장은 180도 회전 대칭이다. 피벗 (0,0,0), 바닥 윗면 y 0, 시작 자리 (±8, ±29). 벽은 수직(Y축 회전만), 두께 1.5 이상, 틈은 막거나 4 이상, 안쪽 각 45도 이상, 기둥은 `Shape = Cylinder`를 세운 것.
+- `DisplayName`: `Open` "빈 방", `Pillars` "기둥 방", `Angles` "비스듬한 벽 방".
+- `Lobby.Spawn` (0, 0.2, 20), -Z를 본다. 로비 바닥 윗면 y 0, 범위 x ±70, z -60~40.
+- `Shop.Kiosk.Prompt` (-24.5, 3.2, -11.8), 앞은 +Z. `Boards.DailyShop.Screen` (0, 22, -46), Front +Z, 아래로 7도 기울임. `Boards.Leaderboard.Screen` (-30, 8.5, 18), Front가 시작 자리 쪽. 랜드마크는 (30, -46).
+- 봇 템플릿: R15, 강조색 파트의 이름은 `Accent`(10개). 봇의 팀 색은 `Accent`만 바꾼다. 봇에 얹는 것은 고정하지 않고 용접한다 (`Massless`).
+- 이름이 `PH_`로 시작하는 파트는 리드가 14.12의 모델로 바꿀 자리 표시다. 스크립트는 `PH_`를 찾지 않는다.
+- 시야 상한: 1v1과 2v2 패드의 표지 구조물은 높이 10 이하이고 가운데가 뚫려 있다 (마주 보는 상대와 전광판이 보여야 한다). 봇 패드 7, 연습 패드 9, 키오스크 8.5.
+- 생성 도구로 만든 나무 메시(에셋 134213073177330)를 로비에 16그루 썼다. 재질 생성은 도구 오류로 못 했다.
+
+**매치 UI (C1)**
+
+- `UI.Kit`은 `Client.UI.Kit`(자식 `Tokens`, `Shapes`, `Ability`, `Cards`)이다. 쓰는 법은 모듈 머리 주석에 있다. 숫자 단위는 1920×1080 기준 px이고 전역 배율이 줄인다. 누르는 것의 높이는 `Kit.touch(units)`로 준다.
+- 매치 동안 기본 플레이어 목록은 `UI.Hud`가 끄고 켠다. 다른 모듈은 `SetCoreGuiEnabled(PlayerList)`를 부르지 않는다.
+- `MatchRequest`는 `UI.MatchResult.request(action)`으로만 보낸다 (0.5초 제한이 여기에 있다).
+- 연습장 나가기 키는 `X`와 `DPadDown`이다 (클라이언트에만 만든 `InputContext`).
+- 서버는 `Result`에 들어갈 때 `Winner`, `ShowcaseSlot`, `ResultAtClock`, `ResultEndsAtClock`을 `Phase`보다 늦지 않게 적는다 (클라이언트는 들어간 순간 한 번만 읽는다). 재대결 동의는 서버에 남아 있는 사람 참가자만 센다.
+- `Result` 단계가 없으면 "승리/패배" 화면이 뜨지 않는다 (옛 HUD의 글자는 없앴다).
+- 카메라를 쓰는 곳은 `Controllers.Camera`의 `apply(camera, view)` 하나다. 흔들림과 밀림은 여기에 더한다.
+- `Effects`는 KO된 몸을 다음 라운드까지 숨긴다. `Result`에 들어가면 숨김을 푼다 (승자 화면에 승자가 보여야 한다).
+- `Kit`의 큰 부품에는 `Name`이라는 자식을 가진 것이 있다. `parent.Name`은 이름 문자열이니 `FindFirstChild("Name")`이나 돌려받은 표를 쓴다.
+- 기기 구분: 높이나 너비가 500px 미만이면 폰 배치, 터치이거나 화면비 1.5 미만이면 태블릿 배치.
+- `StarterGui.ScreenOrientation`은 `LandscapeSensor`다 (리드가 바꿨다. 세로 배치는 없다).

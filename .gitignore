@@ -5,6 +5,13 @@
 *.rbxlx.lock
 backup/
 
+# Blender work files and exported models stay local
+art/
+*.blend
+*.blend1
+*.glb
+*.fbx
+
 # Local tooling and OS files
 .claude/
 *.log
