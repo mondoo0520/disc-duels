@@ -24,7 +24,8 @@ local dash = Abilities.newTimer("DashReadyAt", Config.DashCooldown)
 local lastRoot: BasePart? = nil
 local discHeld = false
 
-function Abilities.observe(timer: Timer, value: any, now: number)
+-- `refunded`: the ability is already usable again although its time moved forward.
+function Abilities.observe(timer: Timer, value: any, now: number, refunded: boolean?)
 	local readyAt: number = if type(value) == "number" then value else 0
 	local last = timer.last
 	timer.last = readyAt
@@ -34,7 +35,7 @@ function Abilities.observe(timer: Timer, value: any, now: number)
 	local change = readyAt - last
 	if math.abs(change) < SMALL_CHANGE and timer.endsAt > now then
 		timer.endsAt = math.min(timer.endsAt + change, now + timer.length)
-	elseif change >= SMALL_CHANGE then
+	elseif change >= SMALL_CHANGE and not refunded then
 		timer.endsAt = now + timer.length
 	else
 		timer.endsAt = 0 -- refunded by a good parry, or cleared for a new round
@@ -49,7 +50,9 @@ function Abilities.update(match: Folder?, slot: number?, root: BasePart?)
 	end
 	if root then
 		local now = os.clock()
-		Abilities.observe(parry, root:GetAttribute(parry.key), now)
+		-- A parry that hits in the step it was pressed: the time jumps to now, with the window already closed.
+		local closed = (root:GetAttribute("ParryUntil") or 0) == 0
+		Abilities.observe(parry, root:GetAttribute(parry.key), now, closed)
 		Abilities.observe(dash, root:GetAttribute(dash.key), now)
 	end
 	local disc: BasePart? = if match and slot then MatchState.getDisc(match, slot) else nil

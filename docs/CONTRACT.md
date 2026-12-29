@@ -513,7 +513,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 ### 14.9 `Config`에 더하는 값 (리드)
 
-`PadStartDelay` 3, `PadBotOfferAfter` 15, `FillBotLevel` 2, `ResultShowcaseTime` 4, `ResultTime` 15, `PracticeRevive` 1.5, `PracticeThrowEvery` 4, `PracticeDiscSpeed` 60.
+`PadStartDelay` 3, `PadBotOfferAfter` 15, `FillBotLevel` 2, `ResultShowcaseTime` 4, `ResultTime` 15, `PracticeRevive` 1.5, `PracticeThrowEvery` 4, `PracticeDiscSpeed` 45 (2026-12-30에 60에서 낮췄다. 봇에서 나까지 0.40초 → 0.53초).
 
 ### 14.10 디버그 훅
 
@@ -598,9 +598,9 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 **매치 UI (C1)**
 
 - `UI.Kit`은 `Client.UI.Kit`(자식 `Tokens`, `Shapes`, `Ability`, `Cards`)이다. 쓰는 법은 모듈 머리 주석에 있다. 숫자 단위는 1920×1080 기준 px이고 전역 배율이 줄인다. 누르는 것의 높이는 `Kit.touch(units)`로 준다.
-- 매치 동안 기본 플레이어 목록은 `UI.Hud`가 끄고 켠다. 다른 모듈은 `SetCoreGuiEnabled(PlayerList)`를 부르지 않는다.
+- 기본 플레이어 목록은 `UI.Hud`가 늘 꺼 둔다 (매치에서는 경기장을, 로비에서는 봇 결투 표지를 가린다. 2026-12-30부터 로비에서도 끈다). 서버에 누가 있는지는 Roblox 메뉴에서 본다. 다른 모듈은 `SetCoreGuiEnabled(PlayerList)`를 부르지 않는다.
 - `MatchRequest`는 `UI.MatchResult.request(action)`으로만 보낸다 (0.5초 제한이 여기에 있다).
-- 연습장 나가기 키는 `X`와 `DPadDown`이다 (클라이언트에만 만든 `InputContext`).
+- 연습장 나가기 키는 `X`와 `DPadDown`이다 (`Controllers.UiKeys`로 받는다, 17.8).
 - 서버는 `Result`에 들어갈 때 `Winner`, `ShowcaseSlot`, `ResultAtClock`, `ResultEndsAtClock`을 `Phase`보다 늦지 않게 적는다 (클라이언트는 들어간 순간 한 번만 읽는다). 재대결 동의는 서버에 남아 있는 사람 참가자만 센다.
 - `Result` 단계가 없으면 "승리/패배" 화면이 뜨지 않는다 (옛 HUD의 글자는 없앴다).
 - 카메라를 쓰는 곳은 `Controllers.Camera`의 `apply(camera, view)` 하나다. 흔들림과 밀림은 여기에 더한다.
@@ -634,7 +634,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - `State = "Busy"`의 화면 문구는 "자리 나는 중"이다.
 - `Shop.open()`은 매치 중에는 아무 일도 하지 않고, 창은 매치가 시작되면 닫힌다. 닫기는 X 버튼과 게임패드 B다.
 - "오늘의 상점"은 `source == "Coins"`인 것 중 종류마다 하나를 UTC 날짜로 고른다.
-- 패드 표지는 `Sign` 위치에서 위로 자란다. 크기는 `PadSigns`의 `LOOK` 표에 있다 (1v1·2v2·봇 7×3.4스터드, 연습 6.5×2.4). 내가 선 패드의 표지는 나에게만 숨긴다. 띠 색은 비었으면 흰색, 대기와 시작은 초록, `Busy`는 회색이다.
+- 패드 표지는 `Sign` 위치에서 위로 자란다. 크기는 `PadSigns`의 `LOOK` 표에 있다 (1v1·2v2·봇 7×3.4스터드, 연습 4.8×2.4). 연습 표지는 카메라에서 20스터드보다 멀면 제목 한 줄(높이 1.25)만 보인다. 스폰에서 볼 때 뒤에 선 1v1 표지와 겹치지 않게 하려는 것이다. 내가 선 패드의 표지는 나에게만 숨긴다. 띠 색은 비었으면 흰색, 대기와 시작은 초록, `Busy`는 회색이다.
 - 게임패드: 봇과 하기는 십자키 위, 취소는 십자키 아래.
 - 로비 HUD는 Player Attribute `Coins`, 레벨, 경험치만 읽는다 (M4에서 값이 들어온다). 구매 창을 띄우는 코드는 없다.
 - 키오스크 `ProximityPrompt`는 `UI.Prompts`가 그린다 (16.3).
@@ -976,3 +976,20 @@ M4와 M5를 다 만든 뒤 처음으로 띄워 보고, 로직 테스트와 코�
 ### 17.6 과제 칸 배경
 
 `Client.UI.Quests`의 칸만 `BackgroundTransparency` 0.12를 쓴다 (다른 칸은 `Tokens.PANEL_TRANSPARENCY` 0.35). 로비에서 이 칸 바로 뒤에 패드 표지가 서 있어서 글자가 섞여 보였다.
+
+### 17.7 승자 화면의 터치 조작
+
+`Client.UI.MatchResult`가 `Result` 단계 동안 `GuiService.TouchControlsEnabled`를 끄고 닫을 때 다시 켠다. 그 단계에는 걷지 못하고, 이동 스틱이 승자 카드 밑에 깔렸다. 이 값을 쓰는 곳은 여기 하나다.
+
+### 17.8 클라이언트는 InputContext와 InputAction을 만들지 않는다
+
+- 연습장에서 X로 나가면 그 접속이 끝날 때까지 서버가 그 사람의 입력을 하나도 못 받았다 (2026-12-30 플레이에서 찾음. 서버 콘솔에 `Unknown action nil`이 초당 60줄). 클라이언트가 `PlayerGui`에 만든 `InputAction`을 서버가 모르기 때문으로 보고 네 곳(연습장 나가기, 패드 띠의 십자키, 상점과 설정의 B)을 모두 없앴다.
+- UI 버튼을 대신 누르는 키는 `Client.Controllers.UiKeys.onPressed(keys, isOn, fn)`으로 받는다. 안에서 `UserInputService.InputBegan`을 쓴다. `isOn`이 참일 때만 부르고, 채팅에 친 글자와 Roblox 메뉴가 열려 있을 때는 거른다.
+- 게임 액션은 전처럼 서버가 `GameplayContext`에 만든다 (`ReplicatedStorage.Simulation`).
+
+### 17.9 연습장 안내 줄과 그 밖의 화면
+
+- 연습장에서는 점수 띠 밑의 알림 줄(`Hud`의 `Notice`)에 할 일을 늘 보여 준다: "원반이 날아오면 F로 받아치기 · 0/3". 숫자는 과제 `starter_parry`에서 읽고, 다 채우면 "받아치기 성공! 나가면 코인을 받아요", 이미 받은 사람에게는 숫자 없이 보인다. 키 이름은 쓰는 기기를 따른다.
+- 봇하고만 붙은 매치의 "재대결" 버튼에는 숫자를 붙이지 않는다. 사람이 둘 이상이면 "재대결 1/2"처럼 나온다.
+- 상점 프롬프트는 키오스크에서 8스터드 안에서만 뜬다 (전에는 12). 1v1 패드가 7.5스터드 옆에서 시작해서, 대기하는 사람에게도 떴다.
+- 받아치기 쿨타임 표시(`Input.Abilities`): 누른 스텝에서 바로 성공하면 `ParryReadyAt`이 지금 시각으로 뛴다. 그때는 `ParryUntil`이 이미 0이므로 새 쿨타임으로 세지 않는다.

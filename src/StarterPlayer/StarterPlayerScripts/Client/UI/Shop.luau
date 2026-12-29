@@ -12,11 +12,12 @@ local Workspace = game:GetService("Workspace")
 
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
+local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
 local Model = require(script:WaitForChild("Model")) :: any
 local View = require(script:WaitForChild("View")) :: any
 
 local POLL = 0.1
-local PROMPT_DISTANCE = 12
+local PROMPT_DISTANCE = 8 -- a duel pad starts 7.5 studs from the kiosk; its people should not get the prompt
 local LOCK_TIME = 1.5 -- longest wait for an answer
 local REQUEST_GAP = 0.35 -- the server takes one request per 0.3 seconds
 local DISC_TURN = 0.7 -- radians per second
@@ -239,7 +240,6 @@ end
 
 local function show(on: boolean)
 	opened = on
-	refs.context.Enabled = on
 	if prompt then
 		prompt.Enabled = not on
 	end
@@ -334,7 +334,7 @@ function Shop.start()
 	started = true
 	refs = Shop.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	refs.window.onClose(Shop.close)
-	refs.action.Pressed:Connect(Shop.close)
+	UiKeys.onPressed({ Enum.KeyCode.ButtonB }, Shop.isOpen, Shop.close)
 	local remotes = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes")
 	request = remotes:WaitForChild("ShopRequest") :: RemoteEvent
 	;(remotes:WaitForChild("ShopResult") :: RemoteEvent).OnClientEvent:Connect(onResult)

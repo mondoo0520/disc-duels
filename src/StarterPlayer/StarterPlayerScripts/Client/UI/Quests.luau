@@ -194,7 +194,7 @@ end
 function Quests.build(parent: Instance)
 	local gui = Kit.newScreen("Quests", 7, Enum.ScreenInsets.CoreUISafeInsets)
 	-- Less see-through than other panels: the pad signs of the lobby stand right behind this list.
-	local panel = Kit.panel(gui, "Panel", { Visible = false, Active = false, BackgroundTransparency = 0.12 })
+	local panel = Kit.panel(gui, "Panel", { Visible = false, Active = false, BackgroundTransparency = 0.05 })
 	local padding = Kit.pad(panel, 16, 14)
 	local list = Kit.list(panel, "Y", 8, {
 		HorizontalAlignment = Enum.HorizontalAlignment.Left,

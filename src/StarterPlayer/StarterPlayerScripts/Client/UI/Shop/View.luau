@@ -28,24 +28,6 @@ export type Handlers = {
 
 local View = {}
 
-local function newCloseContext(parent: Instance): (InputContext, InputAction)
-	-- B is the dash button in a fight, so it is taken only while the window is open.
-	local context = Instance.new("InputContext")
-	context.Name = "ShopContext"
-	context.Enabled = false
-	context.Priority = 3000
-	context.Sink = true
-	local action = Instance.new("InputAction")
-	action.Name = "CloseAction"
-	action.Type = Enum.InputActionType.Bool
-	local binding = Instance.new("InputBinding")
-	binding.KeyCode = Enum.KeyCode.ButtonB
-	binding.Parent = action
-	action.Parent = context
-	context.Parent = parent
-	return context, action
-end
-
 function View.build(parent: Instance, handlers: Handlers)
 	local back = Kit.newScreen("ShopShade", 29, Enum.ScreenInsets.None)
 	local gui = Kit.newScreen("Shop", 30, Enum.ScreenInsets.CoreUISafeInsets)
@@ -118,7 +100,6 @@ function View.build(parent: Instance, handlers: Handlers)
 
 	local toast = Kit.newToast(gui)
 	toast.frame.ZIndex = 5
-	local context, action = newCloseContext(gui)
 
 	local catalogs: { [number]: any } = {} -- built the first time a tab is seen
 	local shownTab = 0
@@ -139,8 +120,6 @@ function View.build(parent: Instance, handlers: Handlers)
 		gui = gui,
 		back = back,
 		window = window,
-		context = context,
-		action = action,
 		toast = toast,
 		turn = detail.turn,
 		render = function(view: any, tab: number, chosen: string?, locked: boolean)

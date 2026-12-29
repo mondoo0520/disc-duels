@@ -15,24 +15,6 @@ local NAMES = { Disc = "던지기", Parry = "받아치기", Dash = "대시" }
 
 local View = {}
 
-local function newCloseContext(parent: Instance): (InputContext, InputAction)
-	-- B is the dash button in a fight, so it is taken only while the window is open.
-	local context = Instance.new("InputContext")
-	context.Name = "SettingsContext"
-	context.Enabled = false
-	context.Priority = 3000
-	context.Sink = true
-	local action = Instance.new("InputAction")
-	action.Name = "CloseAction"
-	action.Type = Enum.InputActionType.Bool
-	local binding = Instance.new("InputBinding")
-	binding.KeyCode = Enum.KeyCode.ButtonB
-	binding.Parent = action
-	action.Parent = context
-	context.Parent = parent
-	return context, action
-end
-
 local function fill(object: Instance)
 	Kit.make("UIFlexItem", object, { FlexMode = Enum.UIFlexMode.Fill })
 end
@@ -172,15 +154,12 @@ function View.build(parent: Instance, onPick: (key: string, value: number) -> ()
 		invite.button.Size = UDim2.fromOffset(170, Kit.touch(56))
 	end)
 
-	local context, action = newCloseContext(gui)
 	back.Parent = parent
 	gui.Parent = parent
 	return {
 		gui = gui,
 		back = back,
 		window = window,
-		context = context,
-		action = action,
 		invite = invite,
 		render = function(values: { [string]: number }, note: string)
 			for key, row in rows do

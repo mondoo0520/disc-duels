@@ -3,6 +3,7 @@
 -- Practice uses the same strip with a leave button. The match result screen is UI.MatchResult.
 -- No shop buttons or purchase prompts here: nothing is sold on the fight screen.
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -13,10 +14,12 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config")) :: any
 local Cosmetics = (require :: any)(Shared:WaitForChild("Defs"):WaitForChild("Cosmetics"))
+local LongValue = (require :: any)(Shared:WaitForChild("LongValue"))
 local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local MatchResult = require(script.Parent:WaitForChild("MatchResult")) :: any
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
+local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
 
 local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
@@ -322,6 +325,7 @@ local wasSudden = false
 local noticeUntil = 0
 local nextPoll = 0
 local listHidden = false
+local parryQuest: any = nil -- the starter quest of practice while its coins are not paid yet
 
 local function numberAttribute(inst: Instance, name: string): number
 	local value = inst:GetAttribute(name)
@@ -413,15 +417,38 @@ local function pollPeople(refs: any, match: Folder, mySlot: number, myTeam: numb
 		and match:GetAttribute("Phase") ~= "Result"
 end
 
--- The default player list would sit over the arena.
-local function hidePlayerList(on: boolean)
-	if listHidden == on then
-		return
+-- The default player list would sit over the arena, and in the lobby over the bot signs.
+-- The people of the server are still in the Roblox menu.
+local function hidePlayerList()
+	if not listHidden then
+		listHidden = pcall(StarterGui.SetCoreGuiEnabled, StarterGui, Enum.CoreGuiType.PlayerList, false)
 	end
-	local ok = pcall(StarterGui.SetCoreGuiEnabled, StarterGui, Enum.CoreGuiType.PlayerList, not on)
-	if ok then
-		listHidden = on
+end
+
+-- What to do in practice, said on the screen itself: the quest list is hidden here.
+local function practiceHint(refs: any): string
+	if parryQuest and parryQuest.progress >= parryQuest.goal then
+		return "받아치기 성공! 나가면 코인을 받아요"
 	end
+	local how = "원반이 날아오면 받아치기 버튼"
+	if UserInputService.PreferredInput ~= Enum.PreferredInput.Touch then
+		local cell = refs.abilities[table.find(Kit.KINDS, "Parry")]
+		how = "원반이 날아오면 " .. cell.key.Text .. "로 받아치기"
+	end
+	return if parryQuest then string.format("%s · %d/%d", how, parryQuest.progress, parryQuest.goal) else how
+end
+
+local function watchParryQuest()
+	LongValue.observe(Players.LocalPlayer, "Quests", function(text: string?)
+		parryQuest = nil
+		local ok, data = pcall(HttpService.JSONDecode, HttpService, text or "{}")
+		local starter = if ok and type(data) == "table" then data.starter else nil
+		for _, entry in if type(starter) == "table" then starter else {} do
+			if entry.id == "starter_parry" and not entry.claimed then
+				parryQuest = entry
+			end
+		end
+	end)
 end
 
 local function readRound(match: Folder, id: number, mine: number, theirs: number)
@@ -503,7 +530,7 @@ local function update(refs: any)
 		nextPoll = 0
 		refs.ally.Enabled = false
 	end
-	hidePlayerList(match ~= nil)
+	hidePlayerList()
 
 	local now = os.clock()
 	local myTeam = if match and slot then MatchState.teamOf(match, slot) else 0
@@ -532,6 +559,7 @@ local function update(refs: any)
 		if view.practice then
 			view.timer = "연습장"
 			view.sudden = false
+			view.notice = practiceHint(refs)
 		end
 	else
 		view.practice = false
@@ -570,25 +598,9 @@ local function setUpLeave(refs: any)
 		end
 	end
 	refs.leave.onPress(leave)
-
-	local context = Instance.new("InputContext")
-	context.Name = "PracticeContext"
-	context.Enabled = false
-	local action = Instance.new("InputAction")
-	action.Name = "LeaveAction"
-	action.Type = Enum.InputActionType.Bool
-	for _, key in { LEAVE_KEY, LEAVE_PAD } do
-		local binding = Instance.new("InputBinding")
-		binding.Name = key.Name
-		binding.KeyCode = key
-		binding.Parent = action
-	end
-	action.Parent = context
-	action.Pressed:Connect(leave)
-	context.Parent = refs.gui
-	refs.leave.button:GetPropertyChangedSignal("Visible"):Connect(function()
-		context.Enabled = refs.leave.button.Visible
-	end)
+	UiKeys.onPressed({ LEAVE_KEY, LEAVE_PAD }, function()
+		return view.practice
+	end, leave)
 
 	local function label()
 		local input = UserInputService.PreferredInput
@@ -610,6 +622,7 @@ function Hud.start()
 	started = true
 	local refs = Hud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	setUpLeave(refs)
+	watchParryQuest()
 	RunService.RenderStepped:Connect(function()
 		update(refs)
 	end)

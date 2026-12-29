@@ -81,7 +81,7 @@ local Config = {
 	-- Practice (M3)
 	PracticeRevive = 1.5,
 	PracticeThrowEvery = 4,
-	PracticeDiscSpeed = 60,
+	PracticeDiscSpeed = 45, -- 0.53 seconds from the bot to the player; 60 left 0.4, too short to see it coming
 	-- Practice seats sit in the open middle: from the normal seats the cover walls hide the two sides from each other.
 	-- The player keeps 10 studs of free floor behind for the camera.
 	PracticePlayerZ = 9,

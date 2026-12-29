@@ -38,3 +38,8 @@
 
 - 무슨 일이 있었나: 2026-12-30 02:55에 열려 있던 Studio 창 셋이 그래픽 장치가 멈추면서 같이 죽었다 (로그 끝에 `RBXCRASH-HangDetected`). 테스트 단계에서 고친 스크립트 18개를 저장하기 전이었다. 자동 복구 파일은 없었다. 다시 열어 보니 Team Create 플레이스라서 Edit에서 고친 것이 그대로 있었고, 하위 에이전트 기록의 `multi_edit` 호출을 `src/` 사본에 다시 적용해 만든 것과 길이·체크섬이 전부 같았다.
 - 고칠 문장 (추가): "Studio가 죽으면 (1) 그 플레이스만 `roblox-studio:1+launchmode:edit+task:EditPlace+placeId:<id>+universeId:<id>`로 다시 연다. (2) 마지막 저장 뒤에 고친 스크립트가 남아 있는지 길이와 체크섬으로 `src/` 사본이나 에이전트 기록과 맞춰 본다. Team Create 플레이스는 저장을 안 눌러도 Edit 변경이 남는 경우가 있지만 믿지 않는다. (3) 맞으면 바로 `save_place`를 한다. 하위 에이전트가 Studio에서 고친 묶음을 돌려받으면 다음 일을 하기 전에 저장한다."
+
+## 8. Server Authority: 클라이언트가 만든 InputAction은 입력 전체를 죽인다
+
+- 무슨 일이 있었나: 연습장 나가기 키를 클라이언트에서 만든 `InputContext`와 `InputAction`으로 받았다 (`get_best_practices`가 UI 키에도 Input Action System을 권한다). 하위 에이전트가 실제로 X를 눌러 나가 보니, 그 뒤로 서버가 그 사람의 이동, 조준, 던지기를 하나도 못 받았다. 서버 콘솔에는 `Unknown action nil`이 초당 60줄 찍혔다. 디버그 훅으로 매치를 끝내던 앞선 테스트에서는 안 나왔고, 콘솔의 그 줄은 키보드 도구가 찍는 것으로 잘못 보고 넘겼다.
+- 고칠 문장 (Server Authority를 다루는 절에 추가): "Server Authority를 켠 플레이스에서는 `InputContext`와 `InputAction`을 서버만 만든다. 창 닫기나 나가기처럼 UI 버튼을 대신하는 키는 클라이언트에서 `UserInputService.InputBegan`으로 받는다. 서버 콘솔에 `Unknown action nil`이 보이면 클라이언트가 만든 액션부터 찾는다."

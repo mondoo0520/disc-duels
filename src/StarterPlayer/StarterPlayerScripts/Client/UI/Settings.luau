@@ -14,6 +14,7 @@ local Controllers = script.Parent.Parent:WaitForChild("Controllers")
 local Arena = require(Controllers:WaitForChild("Arena")) :: any
 local Audio = require(Controllers:WaitForChild("Audio")) :: any
 local Camera = require(Controllers:WaitForChild("Camera")) :: any
+local UiKeys = require(Controllers:WaitForChild("UiKeys")) :: any
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local Shop = require(script.Parent:WaitForChild("Shop")) :: any
 local View = require(script:WaitForChild("View")) :: any
@@ -221,7 +222,6 @@ function Settings.close()
 		return
 	end
 	opened = false
-	refs.context.Enabled = false
 	refs.window.setOpen(false)
 end
 
@@ -231,7 +231,6 @@ function Settings.open()
 	end
 	Shop.close()
 	opened = true
-	refs.context.Enabled = true
 	refs.window.setOpen(true)
 	draw()
 	drawControls()
@@ -259,7 +258,7 @@ function Settings.start()
 
 	refs = View.build(player:WaitForChild("PlayerGui"), onPick)
 	refs.window.onClose(Settings.close)
-	refs.action.Pressed:Connect(Settings.close)
+	UiKeys.onPressed({ Enum.KeyCode.ButtonB }, Settings.isOpen, Settings.close)
 	refs.invite.onPress(invite)
 	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(drawControls)
 	player:GetAttributeChangedSignal("DataReady"):Connect(function()

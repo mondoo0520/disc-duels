@@ -25,6 +25,7 @@ end
 local Settings = extra("Settings")
 local Shop = extra("Shop")
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
+local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
 
 local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
@@ -324,22 +325,13 @@ local function onFill()
 	end
 end
 
-local function setUpKeys(refs: any): InputContext
-	local context = Instance.new("InputContext")
-	context.Name = "PadContext"
-	context.Enabled = false
-	for key, fn in { [FILL_KEY] = onFill, [LEAVE_KEY] = onCancel } do
-		local action = Instance.new("InputAction")
-		action.Name = key.Name .. "Action"
-		action.Type = Enum.InputActionType.Bool
-		local binding = Instance.new("InputBinding")
-		binding.KeyCode = key
-		binding.Parent = action
-		action.Parent = context
-		action.Pressed:Connect(fn)
+local function setUpKeys()
+	local function isOn(): boolean
+		-- In a window the direction pad moves the selection.
+		return view.queue ~= "" and not (Shop and Shop.isOpen()) and not (Settings and Settings.isOpen())
 	end
-	context.Parent = refs.top
-	return context
+	UiKeys.onPressed({ FILL_KEY }, isOn, onFill)
+	UiKeys.onPressed({ LEAVE_KEY }, isOn, onCancel)
 end
 
 local function watchStats(refs: any)
@@ -398,18 +390,13 @@ function LobbyHud.start()
 	refs.ask.wait.onPress(function()
 		askMutedUntil = math.huge -- until the character steps off
 	end)
-	local context = setUpKeys(refs)
+	setUpKeys()
 	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
 		LobbyHud.drawKeys(refs, UserInputService.PreferredInput)
 	end)
 	task.spawn(PadInfo.folder) -- the row does not wait for the lobby to stream in
 	while true do
 		update(refs)
-		-- In a window the direction pad moves the selection.
-		local keys = view.queue ~= "" and not (Shop and Shop.isOpen()) and not (Settings and Settings.isOpen())
-		if context.Enabled ~= keys then
-			context.Enabled = keys
-		end
 		task.wait(POLL)
 	end
 end

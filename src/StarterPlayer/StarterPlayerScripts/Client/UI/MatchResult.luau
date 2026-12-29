@@ -324,7 +324,9 @@ end
 
 -- `agreed` of `humans` want a rematch; `mine` is my own answer.
 function MatchResult.drawRematch(panel: any, agreed: number, humans: number, mine: boolean)
-	panel.rematch.set(string.format("재대결 %d/%d", agreed, humans), if mine then "Off" else "Main")
+	-- Alone against bots there is nobody to wait for, so no count.
+	local text = if humans > 1 then string.format("재대결 %d/%d", agreed, humans) else "재대결"
+	panel.rematch.set(text, if mine then "Off" else "Main")
 end
 
 -- Slides the panel in and lets the lines appear from the top.
@@ -408,6 +410,7 @@ local function close(refs: any)
 	refs.gui.Enabled = false
 	refs.back.Enabled = false
 	refs.panel.holder.Visible = false
+	GuiService.TouchControlsEnabled = true
 end
 
 local function open(refs: any, match: Folder, slot: number)
@@ -422,6 +425,7 @@ local function open(refs: any, match: Folder, slot: number)
 	refs.panel.holder.Visible = false
 	refs.back.Enabled = false
 	refs.gui.Enabled = true
+	GuiService.TouchControlsEnabled = false -- nobody walks here, and the stick would lie under the winner card
 	Kit.popIn(refs.title)
 end
 
