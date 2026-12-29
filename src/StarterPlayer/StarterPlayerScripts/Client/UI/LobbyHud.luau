@@ -1,5 +1,5 @@
 --!strict
--- Lobby HUD: level, coins, shop button, the waiting strip of a duel pad and the offer to fill it with bots.
+-- Lobby HUD: level, coins, shop and settings buttons, the waiting strip of a duel pad and the offer to fill it with bots.
 -- Hidden during a match: nothing that leads to the shop is on the fight screen.
 -- Level and coins only follow the player attributes, so they come alive when the data part writes them.
 
@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local PadInfo = require(script.Parent:WaitForChild("PadSigns"):WaitForChild("PadInfo")) :: any
+local Settings = require(script.Parent:WaitForChild("Settings")) :: any
 local Shop = require(script.Parent:WaitForChild("Shop")) :: any
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 
@@ -154,12 +155,15 @@ function LobbyHud.build(parent: Instance)
 	local stats = buildStats(top)
 	local shop = Kit.newButton(top, "ShopButton", "상점", "Second", "Shop")
 	shop.button.AnchorPoint = Vector2.new(1, 0.5)
-	shop.button.Position = UDim2.new(1, -GAP, 0.5, 0)
+	local settings = Kit.newButton(top, "SettingsButton", "", "Second", "Gear")
+	settings.button.AnchorPoint = Vector2.new(1, 0.5)
+	settings.button.Position = UDim2.new(1, -GAP, 0.5, 0)
 	local refs = {
 		top = top,
 		below = below,
 		stats = stats,
 		shop = shop,
+		settings = settings,
 		queue = buildQueue(top),
 		ask = buildAsk(below),
 	}
@@ -167,7 +171,10 @@ function LobbyHud.build(parent: Instance)
 		placeQueue(refs)
 	end
 	Kit.onLayout(shop.button, function()
-		shop.button.Size = UDim2.fromOffset(150, Kit.touch(ROW))
+		local row = Kit.touch(ROW)
+		settings.button.Size = UDim2.fromOffset(row, row)
+		shop.button.Size = UDim2.fromOffset(150, row)
+		shop.button.Position = UDim2.new(1, -row - 2 * GAP, 0.5, 0)
 		fit()
 	end)
 	for _, object in { top, stats.frame, shop.button } do
@@ -359,7 +366,11 @@ function LobbyHud.start()
 	startedAt = os.clock()
 	local refs = LobbyHud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	watchStats(refs)
-	refs.shop.onPress(Shop.open)
+	refs.shop.onPress(function()
+		Settings.close()
+		Shop.open()
+	end)
+	refs.settings.onPress(Settings.open)
 	refs.queue.cancel.onPress(onCancel)
 	refs.ask.fill.onPress(onFill)
 	refs.ask.wait.onPress(function()
@@ -372,8 +383,8 @@ function LobbyHud.start()
 	task.spawn(PadInfo.folder) -- the row does not wait for the lobby to stream in
 	while true do
 		update(refs)
-		-- In the shop the direction pad moves the selection.
-		local keys = view.queue ~= "" and not Shop.isOpen()
+		-- In a window the direction pad moves the selection.
+		local keys = view.queue ~= "" and not Shop.isOpen() and not Settings.isOpen()
 		if context.Enabled ~= keys then
 			context.Enabled = keys
 		end

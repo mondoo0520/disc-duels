@@ -620,7 +620,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - 패드: `StartAtClock`은 `Starting`이 아니면 0이다. `Busy`는 매치 만들기에 실패해(경기장이 다 찼을 때 등) 2초 쉬는 상태다. 봇 패드와 연습 패드도 3초 기다린 뒤 시작한다. 인원보다 많이 서면 먼저 온 순서로 앉고, 앉은 사람이 바뀌면 3초를 다시 센다. `OfferBots`가 true일 때만 `FillBots`가 먹는다.
 - `BotLevel`은 봇이 하나라도 있으면 적고 연습에는 없다. 결과 표의 `isBotMatch`는 한 팀에 사람이 없을 때 true다.
 - 결과 제공자(`setResultProvider`)는 남아 있는 사람마다 매치당 한 번, `onMatchEnded`보다 먼저 불린다. 오래 기다리면 안 된다 (`Result`가 끝난 뒤 돌려준 값은 화면에 가지 않는다). 오류가 나면 빈 값을 보낸다. `onPracticeEvent`는 `{player, kind}`를 준다.
-- 봇의 `Accent` 색은 사람이 모두 한 팀일 때만 서버가 칠한다 (같은 팀 `TeamColorMine`, 상대 `TeamColorEnemy`). 양 팀에 사람이 있으면 칠하지 않는다. 그 경우 클라이언트가 자기 기준으로 칠해야 하는데 아직 없다 (M5).
+- 봇의 `Accent` 색은 사람이 모두 한 팀일 때만 서버가 칠한다 (같은 팀 `TeamColorMine`, 상대 `TeamColorEnemy`). 양 팀에 사람이 있으면 칠하지 않는다. 그 경우 클라이언트가 자기 기준으로 칠한다 (`Controllers.BotColors`, 16.3).
 - 봇은 꾸미기 표에서 기본값이 아닌 것을 무작위로 입는다. 이름은 "봇 ○○" 12개 중에서 한 매치 안에 겹치지 않게 고른다.
 - 콘솔: `start` 줄 끝에 `mode=`, `practice start` 줄에 자리와 경기장이 붙는다. `result: to lobby`는 시간 초과에도 찍힌다.
 - 연습 자리 (리드가 더함): `Config.PracticePlayerZ = 9`, `Config.PracticeBotZ = 15`. 연습에서는 자리 1(플레이어)이 경기장 중심에서 -Z로 9, 자리 2(봇)가 +Z로 15에 마주 선다. 보통 시작 자리는 벽이 서로를 가려서 봇의 원반이 닿지 않았다. `MatchBuilder.arena(template, name, center, practice?)`가 자리를 정한다.
@@ -637,7 +637,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - 패드 표지는 `Sign` 위치에서 위로 자란다. 크기는 `PadSigns`의 `LOOK` 표에 있다 (1v1·2v2·봇 7×3.4스터드, 연습 6.5×2.4). 내가 선 패드의 표지는 나에게만 숨긴다. 띠 색은 비었으면 흰색, 대기와 시작은 초록, `Busy`는 회색이다.
 - 게임패드: 봇과 하기는 십자키 위, 취소는 십자키 아래.
 - 로비 HUD는 Player Attribute `Coins`, 레벨, 경험치만 읽는다 (M4에서 값이 들어온다). 구매 창을 띄우는 코드는 없다.
-- 키오스크 `ProximityPrompt`는 Roblox 기본 모양이다 (M5에서 바꾼다).
+- 키오스크 `ProximityPrompt`는 `UI.Prompts`가 그린다 (16.3).
 
 **액션감 (F)**
 
@@ -858,3 +858,64 @@ U2(과제 칸, 전광판, 결과 창, 로비 HUD)가 만들면서 정해진 것 
 5. 상품 id가 0이면 버튼이 "준비 중"이고, id를 넣으면 코드를 고치지 않고 구매 창이 뜬다
 6. 15.3의 벌이와 15.4의 가격으로 "첫 접속에 하나, 전부 모으는 데 약 50시간"이 계산으로 맞는다 (테스트에 계산을 넣는다)
 7. 재화와 상점 퍼널 분석 이벤트가 찍힌다
+
+## 16. M5 마감 (2026-12-30)
+
+사용자가 테스트를 개발 뒤로 미루라고 해서, `PLAN.md` 6.3의 M5 기준 가운데 코드 점검, 성능 점검, 영수증 점검, 사용자 5분 플레이는 테스트 단계의 일이다 (`docs/TESTPLAN.md`). M5에서 만드는 것은 아래 셋이다. 만드는 동안에는 문법 검사와 고친 곳 다시 읽기만 한다.
+
+### 16.1 파트와 파일
+
+| 파트 | 하는 일 | 고치거나 만드는 스크립트 |
+|---|---|---|
+| S (에이전트) | 설정 창, 로비 HUD의 설정 버튼, 소리 크기, 설정 저장 | `Client.UI.Settings`(새로), `Client.UI.LobbyHud`, `Client.Controllers.Audio`, `Server.Services.SettingsService`(새로), `Shared.Defs.Settings`(새로) |
+| C (에이전트) | 섞인 팀 매치의 봇 색, 승자 화면 카메라가 캐릭터를 피하기, 키오스크 프롬프트 모양 | `Client.Controllers.Camera`, `Client.Controllers.BotColors`(새로), `Client.UI.Prompts`(새로), `Client.UI.Shop`의 프롬프트 만드는 곳 몇 줄 |
+| Q (리드) | 초보 과제 넷째 줄 "상점에서 꾸미기 하나 사기", 과제 칸의 코인 표시를 실제 지급액에 맞추기 | `Shared.Defs.Quests`, `Server.Services.QuestRules`, `QuestService`, `ShopService`, `Client.UI.Quests` |
+
+`Shared.Remotes`, `Shared.Config`, `Server.Main`, `Client.Main`은 리드만 고친다. 다른 파트의 파일은 읽기만 한다.
+
+### 16.2 설정 (S)
+
+- 설정 정의는 `Shared.Defs.Settings` 한 곳에 둔다: 키, 고를 수 있는 값, 기본값. 서버와 클라이언트가 같이 읽는다.
+- 넣을 설정: 화면 흔들림(`Shake`: 0, 0.5, 1. 기본 1. `Camera.shakeScale`에 그대로 넣는다), 효과음 크기(`Sound`: 0, 0.25, 0.5, 0.75, 1. 기본 1. `Audio`의 배율 하나). 조준 감도는 `Input`에 속도 배율로 쓸 값이 이미 있을 때만 넣는다.
+- 리모트는 `Shared.Remotes.SettingsRequest`(RemoteEvent) 하나다: `FireServer("Set", key, value)`. 서버는 키와 값을 정의 표로 확인하고(표에 없는 값은 버린다), 요청 간격을 제한하고, `DataService.update`로 `profile.settings[key]`에 넣는다. 답 리모트는 없다.
+- 서버는 Player Attribute `Settings`(JSON 글자, `profile.settings` 그대로)를 불러왔을 때와 바뀔 때 쓴다. 클라이언트는 고르는 즉시 자기 화면에 적용하고 서버에 보낸다. 접속했을 때는 `Settings` Attribute가 오면 적용한다. `DataReady`가 false면 그 접속 동안만 적용된다.
+- 창에는 설정 말고 조작 안내(지금 쓰는 기기의 던지기, 받아치기, 대시)와 친구 초대 버튼이 들어간다 (목업 s4의 메모). 구매로 이끄는 것은 넣지 않는다.
+- 설정 버튼은 로비 HUD 윗줄의 상점 버튼 오른쪽이다 (톱니 아이콘, 글자 없음). 창은 로비에서만 열리고 매치가 시작되면 닫힌다. 상점 창과 동시에 열리지 않는다.
+- 공개 함수: `Settings.start()`, `Settings.open()`, `Settings.close()`, `Settings.isOpen()`.
+
+S가 만들면서 정해진 것 (2026-12-30, S 보고에서. 리드는 문법만 확인했고 테스트 전이다):
+
+- 스크립트: `Shared.Defs.Settings`(`LIST`, `isValid(key, value)`), `Server.Services.SettingsService`, `Client.UI.Settings`와 자식 `View`. `LobbyHud`가 `Settings`를 `require`한다 (`Shop`과 같은 관계).
+- 조준 감도는 넣지 않았다. `Input`에 속도 배율로 쓸 값이 없다. 목업 메모의 리더보드도 넣지 않았다 (로비에 순위 전광판이 있다).
+- `Audio.volumeScale`(0~1)이 게임 효과음 전체의 배율이다. 다음 소리부터 적용되고 설정 창만 바꾼다. Roblox 기본 캐릭터 소리(발소리)에는 걸리지 않는다.
+- 서버의 간격 제한은 0.2초다. 클라이언트는 0.4초 간격으로 설정마다 마지막 값만 보낸다.
+- `DataReady`가 true가 되기 전에 고른 값은 true가 된 뒤에 보낸다. 그 접속에서 고른 값은 `Settings` Attribute보다 우선한다.
+- 친구 초대 버튼은 창 머리줄에 있고 `SocialService:CanSendGameInviteAsync`가 true일 때만 보인다. 누르면 `PromptGameInvite`를 부른다.
+- 키오스크로 상점이 열리면 설정 창이 0.1초 안에 스스로 닫힌다. 효과음 크기를 고르면 그 크기로 소리가 한 번 난다. 터치의 조작 안내만 고정 문구다.
+
+### 16.3 매치 화면 다듬기 (C)
+
+- 봇 색: 서버는 사람이 모두 한 팀일 때만 봇의 `Accent`를 칠한다 (14절). 양 팀에 사람이 있는 매치에서는 클라이언트가 자기 화면에서만 칠한다: 내 팀 봇은 `Config.TeamColorMine`, 상대 팀 봇은 `Config.TeamColorEnemy`. 관전 중이거나 팀을 모르면 건드리지 않는다.
+- 승자 화면: 카메라 자리를 고를 때 벽뿐 아니라 다른 캐릭터(봇 포함)가 승자를 가리는지도 본다. 가리지 않는 자리가 없으면 가리는 캐릭터를 그 화면 동안 내 화면에서만 투명하게 한다. 캐릭터를 옮기지 않는다 (서버 권한).
+- 키오스크 프롬프트: `ProximityPrompt.Style`을 `Custom`으로 하고 `Client.UI.Prompts`가 UI 키트 모양으로 그린다 (키 그림과 "상점 열기"). 키보드, 게임패드, 터치에서 모두 눌린다. 다른 프롬프트가 생겨도 같은 모양으로 그린다.
+
+C가 만들면서 정해진 것 (2026-12-30, C 보고에서. 리드는 문법만 확인했고 테스트 전이다. 실행 화면은 아무도 못 봤다):
+
+- `Controllers.BotColors`(`start()`, `colorFor(myTeam, botTeam)`)는 내 매치에 있는 봇의 `Accent`를 내 팀 기준으로 맞춘다. 0.25초마다 보고 색이 다를 때만 쓴다. 서버가 칠한 매치는 색이 이미 같아서 쓰는 것이 없다. 팀을 모르면 건드리지 않는다.
+- 승자 화면의 자리 고르기: ① 벽도 캐릭터도 안 가리는 자리(정면부터) ② 캐릭터가 안 가리고 거리가 60%보다 넓게 남는 자리 ③ 없으면 가장 넓은 자리를 잡고 가리는 캐릭터를 투명하게. 가림은 레이캐스트가 아니라 몸을 상자로 본 계산이고, 승자 상자에는 머리 위 원반의 높이도 들어간다. `Camera.showcase`의 시그니처는 그대로다.
+- 승자를 가리는 캐릭터는 `Result` 동안 내 화면에서만 투명하다 (`LocalTransparencyModifier`, 0.6초에 걸쳐). `Phase`가 `Result`가 아니거나 매치가 없으면 되돌린다. `Camera.isSlotHidden(slot)`이 true면 그 자리의 캐릭터에 붙는 것도 그리지 않는다: `DiscView`가 손에 든 원반을 숨긴다 (리드가 넣었다).
+- `ProximityPrompt`는 `Style = Custom`으로 만들고 글은 `ObjectText`와 `ActionText`에 넣는다 (한 줄로 이어 "상점 열기"). 그리는 것은 `UI.Prompts`뿐이다. `Client.Main`에서 `Prompts`를 `Shop`보다 앞에 둔다. 길게 누르는 프롬프트는 아래에 막대가 찬다. 터치는 판을 누르면 눌린다.
+- 설정 창이 열린 채 키오스크에서 E를 누르면 상점이 열리고 설정 창은 스스로 닫힌다 (16.2).
+
+### 16.4 초보 과제와 과제 코인 표시 (Q)
+
+- 초보 과제에 넷째 줄 `starter_shop`("상점에서 꾸미기 하나 사기", 1번, 50코인)을 더한다. 코인으로 꾸미기를 하나 사면 찬다. 앞의 셋으로 150코인이 모이고 그 값이 일반 원반 하나다 (`PLAN.md` 8.3의 8번).
+- 이미 저장된 프로필에는 그 줄이 진행 0으로 생긴다.
+- 과제 칸과 토스트의 코인은 배수(VIP 1.5배)를 곱한 실제 지급액을 보여 준다.
+
+리드가 만들면서 정해진 것 (2026-12-30. 문법만 확인했고 테스트 전이다):
+
+- `ShopService.onBought(fn(player, item))`: 코인으로 꾸미기를 산 뒤에 불린다 (로벅스 구매에는 안 불린다). `QuestService`가 시작할 때 `pcall` 안에서 붙는다. 상점 모듈이 깨져도 과제는 돈다.
+- `RewardService.preview(player, reason, base)`: 지금 주면 얼마가 나가는지만 계산한다 (주지 않는다).
+- `Quests` Attribute의 각 줄에 `reward`(실제 지급액)가 들어간다. 클라이언트는 그 값이 있으면 그 값을, 없으면 정의 표의 값을 보여 준다. 이번 접속에서 패스를 샀으면 프로필이 다음에 바뀔 때부터 새 값이 보인다.
+- 초보 과제가 넷이 되어 PC 과제 칸(최대 여섯 줄)에는 처음에 초보 4줄과 일일 2줄이 보인다. 초보 과제를 하나 받으면 일일 셋이 다 보인다.

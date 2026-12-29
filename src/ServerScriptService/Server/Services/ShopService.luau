@@ -39,6 +39,7 @@ local trackLimit = RateLimit.new(REQUEST_INTERVAL) -- apart, so opening the shop
 local refusalLimit = RateLimit.new(REQUEST_INTERVAL) -- a flood gets one TooFast answer per interval
 local shortNoted: { [Player]: { [string]: boolean } } = {}
 local started = false
+local boughtListeners: { (player: Player, item: any) -> () } = {}
 
 local function find(kind: string, id: string): any
 	return if Cosmetics.exists(kind, id) then Cosmetics.get(kind, id) else nil
@@ -109,6 +110,9 @@ local function buy(player: Player, kind: string, id: string): (boolean, string?,
 	Analytics.funnel(player, FUNNEL, BOUGHT_STEP, "Bought Item")
 	Analytics.onboarding(player, FIRST_PURCHASE_STEP, "First Purchase")
 	print(`[DD] shop: bought {item.id} for {item.price}`)
+	for _, listener in boughtListeners do
+		task.spawn(listener, player, item)
+	end
 	return true
 end
 
@@ -187,6 +191,11 @@ end
 
 local function onPlayerAdded(player: Player)
 	Analytics.onboarding(player, 1, "Joined")
+end
+
+-- `fn` runs after a cosmetic was bought with coins (not for Robux purchases).
+function ShopService.onBought(fn: (player: Player, item: any) -> ())
+	table.insert(boughtListeners, fn)
 end
 
 function ShopService.start()

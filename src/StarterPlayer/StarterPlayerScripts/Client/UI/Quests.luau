@@ -52,7 +52,7 @@ local function readList(list: any): { Entry }
 			table.insert(out, {
 				id = def.id,
 				name = def.name,
-				reward = def.reward,
+				reward = if type(item.reward) == "number" then item.reward else def.reward, -- the server sends what it will really pay
 				progress = if type(item.progress) == "number" then math.clamp(item.progress, 0, def.goal) else 0,
 				goal = def.goal,
 				claimed = item.claimed == true,

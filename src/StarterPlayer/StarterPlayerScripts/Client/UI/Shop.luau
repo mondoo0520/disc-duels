@@ -308,6 +308,7 @@ local function addPrompt()
 	made.Name = "ShopPrompt"
 	made.ObjectText = "상점"
 	made.ActionText = "열기"
+	made.Style = Enum.ProximityPromptStyle.Custom -- drawn by UI.Prompts
 	made.MaxActivationDistance = PROMPT_DISTANCE
 	made.RequiresLineOfSight = false -- the counter stands between the player and the part
 	made.Enabled = not opened

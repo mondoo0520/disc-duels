@@ -9,7 +9,7 @@ local MatchHooks = require(script.Parent.MatchHooks)
 local Profile = require(script.Parent.Profile)
 
 export type Amounts = { [string]: number } -- quest id to added progress
-export type ViewItem = { id: string, progress: number, goal: number, claimed: boolean }
+export type ViewItem = { id: string, progress: number, goal: number, claimed: boolean, reward: number? } -- reward: set by QuestService
 export type View = { starter: { ViewItem }, daily: { ViewItem }, day: number }
 
 local PER_DAY = 3

@@ -31,9 +31,9 @@ BotService.start()
 BotAnimator.start()
 MatchService.start()
 
--- Coins, quests, shop, products, leaderboards (M4). Listeners first, saved data last: by the time the
+-- Coins, quests, shop, products, leaderboards (M4) and saved settings (M5). Listeners first, saved data last: by the time the
 -- first profile is loaded every service is already listening.
-for _, name in { "RewardService", "QuestService", "ProductService", "ShopService", "LeaderboardService", "DataService" } do
+for _, name in { "RewardService", "QuestService", "ProductService", "ShopService", "LeaderboardService", "SettingsService", "DataService" } do
 	startOptional(name)
 end
 

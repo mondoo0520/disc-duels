@@ -21,6 +21,8 @@ Quests.STARTER = {
 	{ id = "starter_parry", group = "Starter", name = "연습 받아치기 3번", desc = "연습장에서 원반을 3번 받아치세요", goal = 3, reward = REWARD },
 	{ id = "starter_match", group = "Starter", name = "결투 한 판 하기", desc = "결투를 한 판 끝까지 하세요", goal = 1, reward = REWARD },
 	{ id = "starter_win", group = "Starter", name = "결투 한 판 이기기", desc = "결투에서 한 판 이기세요", goal = 1, reward = REWARD },
+	-- The three above pay for one common disc: this one walks a new player through the shop once.
+	{ id = "starter_shop", group = "Starter", name = "상점에서 꾸미기 사기", desc = "상점에서 코인으로 꾸미기를 하나 사세요", goal = 1, reward = REWARD },
 } :: { Quest }
 
 -- Three of these every UTC day, the same for everyone.

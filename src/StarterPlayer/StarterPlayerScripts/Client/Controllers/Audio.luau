@@ -58,6 +58,9 @@ local random = Random.new()
 
 local Audio = {}
 
+-- Player setting, 0 to 1. Counts from the next sound on: the longest one lasts about two seconds.
+Audio.volumeScale = 1
+
 local function wire(source: Instance, target: Instance)
 	local w = Instance.new("Wire")
 	w.SourceInstance = source
@@ -145,7 +148,7 @@ function Audio.play(name: string, position: Vector3?, pitch: number?, gain: numb
 	end
 	local player = voice.player
 	player:Stop()
-	player.Volume = def.volume * level
+	player.Volume = def.volume * level * math.clamp(Audio.volumeScale, 0, 1)
 	player.PlaybackSpeed = (pitch or 1) * (1 + random:NextNumber(-1, 1) * (def.jitter or 0))
 	player.TimePosition = def.from
 	player:Play()

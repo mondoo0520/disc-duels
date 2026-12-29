@@ -84,6 +84,11 @@ local function multiplierFor(player: Player, reason: string): number
 	return product
 end
 
+-- What a grant of `base` would pay right now, without paying it (for showing a reward).
+function RewardService.preview(player: Player, reason: Reason, base: number): number
+	return RewardRules.coins(RewardRules.coins(base) * multiplierFor(player, reason))
+end
+
 -- Returns the coins really given, 0 when the data is not loaded. `sku` (item id or product key) is only
 -- for analytics, here and in spend.
 function RewardService.grant(player: Player, reason: Reason, base: number, sku: string?): number

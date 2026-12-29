@@ -36,6 +36,10 @@ local SHOW_BODY = 5.5 -- character height in studs
 local SHOW_BLEND = 0.6 -- seconds from the fight view to the winner
 local SHOW_TURNS = { 0, 35, -35, 70, -70, 110, -110, 150, -150, 180 } -- degrees around the winner, front first
 local SHOW_CLEAR = 0.98 -- share of the distance that counts as an open view
+local SHOW_USABLE = 0.6 -- a view pushed in further than this is only taken when nothing better exists
+-- Bodies as boxes around the root, in studs. The winner's box includes the disc over the head.
+local SHOWN_HALF, SHOWN_LOW, SHOWN_HIGH = 1.6, -2.9, 4.4
+local BODY_HALF, BODY_LOW, BODY_HIGH = 1.8, -3, 2.6
 -- Share of the screen height the body fills, and how far above the middle it stands (-1..1).
 local SHOW_WIDE = { fill = 0.48, lift = 0 }
 local SHOW_PHONE = { fill = 0.4, lift = 0.14 }
@@ -81,9 +85,14 @@ local wasActive = false
 -- Result stage. The look direction is picked once, so the view does not jump.
 local shownRound: any = nil
 local shownMatch: Folder? = nil
+local shownSlot = 0
 local showLook: Vector3? = nil
 local showFrom = CFrame.identity
 local showTime = 0
+
+-- Characters in front of the winner, invisible on this screen until the result stage ends. Key: slot.
+type Blocker = { character: Instance, parts: { any } }
+local blockers: { [number]: Blocker } = {}
 
 local wallParams = RaycastParams.new()
 wallParams.FilterType = Enum.RaycastFilterType.Include
@@ -322,43 +331,122 @@ local function lookFrom(front: Vector3, degrees: number): Vector3
 	return flat * math.cos(SHOW_PITCH) + Vector3.yAxis * math.sin(SHOW_PITCH)
 end
 
+-- A body at `other` hides a part of the winner at `target`. Both are root positions.
+function Camera.covers(view: CFrame, target: Vector3, other: Vector3): boolean
+	local winner, body = view:PointToObjectSpace(target), view:PointToObjectSpace(other)
+	local far, near = -winner.Z, -body.Z
+	if near >= far or near <= -BODY_HALF then
+		return false -- behind the winner or behind the camera
+	end
+	local grow = far / math.max(near, 0.1) -- size of the body at the depth of the winner
+	return math.abs(body.X * grow - winner.X) < BODY_HALF * grow + SHOWN_HALF
+		and (body.Y + BODY_HIGH) * grow > winner.Y + SHOWN_LOW
+		and (body.Y + BODY_LOW) * grow < winner.Y + SHOWN_HIGH
+end
+
+local function isCovered(match: Folder, shown: number, view: CFrame, target: Vector3): boolean
+	for slot = 1, MatchState.MAX_SLOTS do
+		local root: BasePart? = if slot ~= shown then MatchState.getRoot(MatchState.idOf(match, slot)) else nil
+		if root and Camera.covers(view, target, root.Position) then
+			return true
+		end
+	end
+	return false
+end
+
+local function setFaded(blocker: Blocker, value: number)
+	for _, part in blocker.parts do
+		part.LocalTransparencyModifier = value
+	end
+end
+
+local function revealBlockers()
+	for slot, blocker in blockers do
+		blockers[slot] = nil
+		setFaded(blocker, 0)
+	end
+end
+
+-- Fades everyone in front of the winner. Once hidden they stay hidden, so nobody flickers at the edge.
+local function hideBlockers(match: Folder, shown: number, view: CFrame, target: Vector3, fade: number)
+	for slot = 1, MatchState.MAX_SLOTS do
+		local root: BasePart? = if slot ~= shown then MatchState.getRoot(MatchState.idOf(match, slot)) else nil
+		local character = root and root.Parent
+		local blocker: Blocker? = blockers[slot]
+		if blocker and blocker.character ~= character then
+			blockers[slot] = nil
+			setFaded(blocker, 0)
+			blocker = nil
+		end
+		if not blocker and root and character and Camera.covers(view, target, root.Position) then
+			local parts = {}
+			for _, item in character:GetDescendants() do
+				if item:IsA("BasePart") or item:IsA("Decal") then
+					table.insert(parts, item)
+				end
+			end
+			blocker = { character = character, parts = parts }
+			blockers[slot] = blocker
+		end
+		if blocker then
+			setFaded(blocker, fade) -- every frame: Effects and the default camera may reset it
+		end
+	end
+end
+
+-- The character in this slot is invisible on this screen because it stands in front of the winner.
+function Camera.isSlotHidden(slot: number): boolean
+	return blockers[slot] ~= nil
+end
+
 -- Camera for the result stage, or nil outside of it or while the winner's character is missing.
 local function resultView(match: Folder?, slot: number?, camera: Camera, dt: number): CFrame?
 	if not match or not slot or match:GetAttribute("Phase") ~= "Result" then
 		shownMatch, showLook = nil, nil
 		return nil
 	end
-	local root: BasePart? = MatchState.getRoot(MatchState.idOf(match, Camera.showcaseSlot(match, slot)))
+	local shown = Camera.showcaseSlot(match, slot)
+	local root: BasePart? = MatchState.getRoot(MatchState.idOf(match, shown))
 	if not root then
+		revealBlockers()
 		return nil
 	end
 	local target, fov, screen = root.Position, camera.FieldOfView, camera.ViewportSize
 	local roundId = match:GetAttribute("RoundId")
 	local look = showLook
-	if not look or shownMatch ~= match or shownRound ~= roundId then
-		shownMatch, shownRound = match, roundId
+	if not look or shownMatch ~= match or shownRound ~= roundId or shownSlot ~= shown then
+		revealBlockers()
+		shownMatch, shownRound, shownSlot = match, roundId, shown
 		showFrom, showTime = camera.CFrame, 0
 		local facing = root.CFrame.LookVector
 		local flat = Vector3.new(facing.X, 0, facing.Z)
 		local front = if flat.Magnitude > 1e-3 then flat.Unit else Vector3.zAxis
-		local best = -1
+		-- Free of walls and bodies first. Then the widest view without a body in front, and when all of
+		-- those are too close, the widest view of all: hideBlockers clears it.
+		local best, bestFree = -1, SHOW_USABLE
 		local picked = lookFrom(front, 0)
+		local pickedFree: Vector3? = nil
 		for _, degrees in SHOW_TURNS do
 			local candidate = lookFrom(front, degrees)
-			local _, share = Camera.showcase(target, candidate, fov, screen, castArena)
+			local seen, share = Camera.showcase(target, candidate, fov, screen, castArena)
 			if share > best then
 				best, picked = share, candidate
 			end
-			if share >= SHOW_CLEAR then
-				break
+			if share > bestFree and not isCovered(match, shown, seen, target) then
+				bestFree, pickedFree = share, candidate
+				if share >= SHOW_CLEAR then
+					break
+				end
 			end
 		end
+		picked = pickedFree or picked
 		look = picked
 		showLook = picked
 	end
 	showTime += dt
 	local view = Camera.showcase(target, look :: Vector3, fov, screen, castArena)
 	local t = math.min(1, showTime / SHOW_BLEND)
+	hideBlockers(match, shown, view, target, t)
 	return if t < 1 then showFrom:Lerp(view, 1 - (1 - t) ^ 3) else view
 end
 
@@ -400,6 +488,10 @@ local function step(dt: number)
 	if not active then
 		facedRound = nil
 		shownMatch, showLook = nil, nil
+	end
+	-- Here and not in resultView: rematch, lobby, timeout and a vanished match all pass this line.
+	if not active or not match or match:GetAttribute("Phase") ~= "Result" then
+		revealBlockers()
 	end
 	if not active and camera and os.clock() < homeUntil then
 		local root = Arena.localRoot()

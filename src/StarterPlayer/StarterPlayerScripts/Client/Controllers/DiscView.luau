@@ -12,6 +12,7 @@ local Cosmetics = require(Shared:WaitForChild("Defs"):WaitForChild("Cosmetics"))
 local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
 local Arena = require(script.Parent.Arena)
 local Audio = require(script.Parent.Audio)
+local Camera = require(script.Parent.Camera) :: any
 local Effects = require(script.Parent.Effects)
 local DiscPatterns = require(script.DiscPatterns)
 local Threat = require(script.Threat)
@@ -417,7 +418,8 @@ local function updateView(match: Folder, mySlot: number, myRoot: BasePart?, disc
 	elseif showcase then
 		target = showcaseCFrame(match, ownerSlot, now)
 	else
-		target = heldCFrame(match, slot)
+		-- A character the winner view hides takes the disc in its hand with it.
+		target = if Camera.isSlotHidden(slot) then nil else heldCFrame(match, slot)
 	end
 	local trailing = target ~= nil and (flying or showcase)
 	if view.trailing and not trailing then

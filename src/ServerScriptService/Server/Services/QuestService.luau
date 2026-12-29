@@ -30,7 +30,18 @@ local function today(): number
 end
 
 local function writeAttribute(player: Player, profile: Profile.Profile)
-	player:SetAttribute("Quests", HttpService:JSONEncode(QuestRules.view(profile.quests)))
+	local view = QuestRules.view(profile.quests)
+	-- Coins as they would be paid now (a pass may multiply them), so the panel shows the real number.
+	-- A pass bought in this visit shows from the next change of the profile on.
+	for _, list in { view.starter, view.daily } do
+		for _, entry in list do
+			local def = Quests.get(entry.id)
+			if def then
+				entry.reward = RewardService.preview(player, "Quest", def.reward)
+			end
+		end
+	end
+	player:SetAttribute("Quests", HttpService:JSONEncode(view))
 end
 
 local function refresh(player: Player, profile: Profile.Profile)
@@ -142,6 +153,17 @@ function QuestService.start()
 			end
 		end
 	end)
+	-- starter_shop: a cosmetic bought with coins. The shop is looked up here and behind pcall so quests
+	-- still work when the shop module is broken.
+	local hooked, message = pcall(function()
+		local shop = (require :: any)(script.Parent.ShopService)
+		shop.onBought(function(player: Player)
+			progress(player, { starter_shop = 1 })
+		end)
+	end)
+	if not hooked then
+		warn(`[DD] quests: shop purchases are not counted: {message}`)
+	end
 	local request = ReplicatedStorage.Shared.Remotes.QuestRequest :: RemoteEvent
 	request.OnServerEvent:Connect(onRequest)
 	Players.PlayerRemoving:Connect(function(player: Player)

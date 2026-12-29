@@ -20,8 +20,11 @@ local MODULES: { Entry } = {
 	{ folder = "UI", name = "LobbyHud", optional = true },
 	{ folder = "UI", name = "PadSigns", optional = true },
 	{ folder = "UI", name = "Boards", optional = true },
+	{ folder = "UI", name = "Prompts", optional = true }, -- before Shop, which makes the kiosk prompt
 	{ folder = "UI", name = "Shop", optional = true },
 	{ folder = "UI", name = "Quests", optional = true },
+	{ folder = "UI", name = "Settings", optional = true },
+	{ folder = "Controllers", name = "BotColors", optional = true },
 }
 
 for _, entry in MODULES do
