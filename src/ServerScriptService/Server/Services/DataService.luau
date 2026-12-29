@@ -14,7 +14,7 @@ local Cosmetics = require(ReplicatedStorage.Shared.Defs.Cosmetics)
 local Profile = require(script.Parent.Profile)
 local RewardRules = require(script.Parent.RewardRules)
 
-local STORE_NAME = "DD_Profile_v1"
+local STORE_NAME = "DD_Profile_v1" .. (if RunService:IsStudio() then "_Studio" else "") -- tests never touch live data
 local KEY_PREFIX = "p_"
 local AUTOSAVE = 60
 local LOCK_STALE = 180 -- three missed saves: the server that held the lock is dead
@@ -23,6 +23,7 @@ local LOCK_WAIT = 5
 local ATTEMPTS = 4 -- per read or write, waiting 1, 2, 4 seconds in between
 local RELOAD_WAIT = 30 -- between background loads after a failed one
 local CLOSE_LIMIT = 25
+local LAST_SAVE_WAITS = { 10, 20, 40 } -- when the last save failed: about 100 seconds with the attempts
 
 -- One atomic read-modify-write. `transform` returning nil leaves the key alone. May yield and may error.
 export type Store = {
@@ -165,12 +166,13 @@ local function fail(session: Session, reason: string)
 end
 
 -- Writes the profile, or with `release` writes it one last time and gives up the lock.
-local function write(session: Session, release: boolean): boolean
+-- The second value is true when the store failed, so trying again makes sense.
+local function write(session: Session, release: boolean): (boolean, boolean)
 	while session.busy do
 		task.wait(0.1)
 	end
 	if not session.profile or not (session.state == "Ready" or release) then
-		return false
+		return false, false
 	end
 	session.busy = true
 	local lost = false
@@ -189,7 +191,7 @@ local function write(session: Session, release: boolean): boolean
 	session.busy = false
 	if not ok then
 		warn(`[DD] data: save of {session.key} failed: {err}`)
-		return false
+		return false, true
 	end
 	if lost then
 		if release then
@@ -197,9 +199,25 @@ local function write(session: Session, release: boolean): boolean
 		else
 			fail(session, "the lock was taken by another server")
 		end
-		return false
+		return false, false
 	end
-	return true
+	return true, false
+end
+
+-- The last save has no autosave after it, so it outlasts a short outage. Not during a shutdown.
+local function writeLast(session: Session): boolean
+	local saved, again = write(session, true)
+	for _, delay in LAST_SAVE_WAITS do
+		if not again or closing then
+			break
+		end
+		local wakeAt = os.clock() + delay
+		while os.clock() < wakeAt and not closing do
+			task.wait(0.5)
+		end
+		saved, again = write(session, true)
+	end
+	return saved
 end
 
 -- Claims the lock and reads the profile in one atomic step.
@@ -282,7 +300,7 @@ local function release(session: Session)
 	end
 	if session.profile then
 		session.state = "Releasing"
-		if write(session, true) then
+		if writeLast(session) then
 			print(`[DD] data: {session.key} saved and released`)
 		end
 	end
@@ -393,7 +411,7 @@ end
 -- Saves now and waits. True only when the current data is stored.
 function DataService.save(player: Player): boolean
 	local session = sessions[player]
-	return session ~= nil and session.state == "Ready" and write(session, false)
+	return session ~= nil and session.state == "Ready" and (write(session, false))
 end
 
 -- `injected` replaces the data store.

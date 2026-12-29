@@ -20,11 +20,14 @@ local MAX_RECEIPTS = 50
 local DATA_WAIT = 60
 local DATA_POLL = 0.5
 local PASS_RETRIES = { 2, 4, 8, 16, 30 }
+local CONFIRM_WAITS = { 1, 2, 4, 8, 15 } -- right after a purchase the answer may still be an old no
+local FORGET_DELAY = 5 -- quests are paid while a player leaves and still need the VIP multiplier
 local SAVE_RETRIES = { 2, 5 }
 
 local ProductService = {}
 
 local passes: { [Player]: { [string]: boolean } } = {}
+local confirming: { [Player]: { [string]: boolean } } = {} -- purchases being checked with Roblox
 local passListeners: { (player: Player) -> () } = {}
 local purchaseListeners: { (player: Player, key: string) -> () } = {}
 local started = false
@@ -36,6 +39,10 @@ local function notify(listeners: { any }, ...: any)
 			warn(`[DD] products: listener failed: {err}`)
 		end
 	end
+end
+
+local function isHere(player: Player): boolean
+	return Players:GetPlayerByUserId(player.UserId) == player
 end
 
 local function setOwned(player: Player, key: string)
@@ -54,8 +61,8 @@ local function checkPass(player: Player, key: string, id: number)
 		if attempt > 0 then
 			task.wait(PASS_RETRIES[attempt])
 		end
-		if not passes[player] then
-			return -- left
+		if not isHere(player) then
+			return
 		end
 		local ok, owned = pcall(function()
 			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, id)
@@ -138,20 +145,58 @@ function ProductService.prompt(player: Player, key: any): (boolean, string?)
 	return true
 end
 
+-- True when Roblox confirms the purchase.
+local function confirmPass(player: Player, id: number): boolean
+	for attempt = 0, #CONFIRM_WAITS do
+		if attempt > 0 then
+			task.wait(CONFIRM_WAITS[attempt])
+		end
+		if not isHere(player) then
+			return false
+		end
+		local ok, owned = pcall(function()
+			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, id)
+		end)
+		if ok and owned then
+			return true
+		end
+	end
+	return false
+end
+
+-- The signal starts on the client and may be made up, so it is only a reason to ask Roblox.
 local function onPassPromptFinished(player: Player, passId: number, wasPurchased: boolean)
 	local product = Products.byId("Pass", passId)
-	if not product or not wasPurchased or ProductService.owns(player, product.key) then
+	if not product or not wasPurchased or not isHere(player) or ProductService.owns(player, product.key) then
 		return
 	end
-	setOwned(player, product.key)
-	print(`[DD] products: pass {product.key} bought`)
-	notify(purchaseListeners, player, product.key)
+	local key = product.key
+	local running = confirming[player] or {}
+	if running[key] then
+		return
+	end
+	running[key] = true
+	confirming[player] = running
+	task.spawn(function()
+		local confirmed = confirmPass(player, product.id)
+		running[key] = nil
+		if not isHere(player) then
+			return
+		end
+		if not confirmed then
+			warn(`[DD] products: pass {key} reported as bought, but not owned`)
+			return
+		end
+		setOwned(player, key)
+		print(`[DD] products: pass {key} bought`)
+		notify(purchaseListeners, player, key)
+	end)
 end
 
 local function waitForProfile(player: Player): boolean
 	local waited = 0
 	while not isStored(player) do
-		if waited >= DATA_WAIT or Players:GetPlayerByUserId(player.UserId) ~= player then
+		if waited >= DATA_WAIT or not isHere(player) then
 			return false
 		end
 		task.wait(DATA_POLL)
@@ -206,6 +251,12 @@ local function processReceipt(info: any): Enum.ProductPurchaseDecision
 		warn(`[DD] products: receipt {product.key} granted but not saved yet`)
 		return notYet -- the next call finds the PurchaseId and only saves
 	end
+	-- When another server took the lock between two saves, the profile was loaded anew without this grant.
+	local stored = DataService.get(player)
+	if not stored or not table.find(stored.receipts, purchaseId) then
+		warn(`[DD] products: receipt {product.key} is not in the saved profile`)
+		return notYet
+	end
 	print(`[DD] products: receipt {product.key} granted`)
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
@@ -228,7 +279,10 @@ function ProductService.start()
 
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(function(player: Player)
-		passes[player] = nil
+		confirming[player] = nil
+		task.delay(FORGET_DELAY, function()
+			passes[player] = nil
+		end)
 	end)
 	for _, player in Players:GetPlayers() do
 		onPlayerAdded(player)

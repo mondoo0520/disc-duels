@@ -282,6 +282,16 @@ function Shop.open()
 	for _, name in Model.ATTRIBUTES do
 		table.insert(connections, player:GetAttributeChangedSignal(name):Connect(queueDraw))
 	end
+	-- The owned list is a StringValue (too long for an attribute): redraw when it changes or appears.
+	local ownedValue = player:FindFirstChild("Owned")
+	if ownedValue and ownedValue:IsA("StringValue") then
+		table.insert(connections, ownedValue.Changed:Connect(queueDraw))
+	end
+	table.insert(connections, player.ChildAdded:Connect(function(child: Instance)
+		if child.Name == "Owned" then
+			queueDraw()
+		end
+	end))
 	local angle = 0
 	table.insert(
 		connections,

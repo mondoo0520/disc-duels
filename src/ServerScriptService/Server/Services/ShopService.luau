@@ -1,11 +1,12 @@
 --!strict
--- Server side of the shop: the ShopRequest remote, buying with coins, wearing, and the Owned attribute.
+-- Server side of the shop: the ShopRequest remote, buying with coins, wearing, and the Owned value.
 -- The client sends ids only. Prices come from the catalog, ownership from the profile and the passes.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Cosmetics = require(ReplicatedStorage.Shared.Defs.Cosmetics) :: any
+local LongValue = require(ReplicatedStorage.Shared.LongValue) :: any
 local Analytics = require(script.Parent.Analytics)
 local DataService = require(script.Parent.DataService) :: any
 local EquipService = require(script.Parent.EquipService)
@@ -65,7 +66,7 @@ local function refresh(player: Player, profile: any)
 		end
 		EquipService.set(player, kind, id)
 	end
-	player:SetAttribute("Owned", table.concat(owned, ","))
+	LongValue.set(player, "Owned", table.concat(owned, ",")) -- an attribute holds 50 characters at most
 end
 
 -- Where players run out of coins, once per item and visit.

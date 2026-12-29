@@ -1,6 +1,6 @@
 --!strict
--- Counts quest progress from server hooks, hands out claimed rewards, and writes the Quests attribute
--- the client draws from. The client can only name a quest to claim.
+-- Counts quest progress from server hooks, hands out claimed rewards, and writes the StringValue Quests
+-- the client draws from (an attribute holds 50 characters at most). The client can only name a quest to claim.
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -10,6 +10,7 @@ local DataService = require(script.Parent.DataService)
 local MatchHooks = require(script.Parent.MatchHooks)
 local MatchService = require(script.Parent.MatchService)
 local Profile = require(script.Parent.Profile)
+local LongValue = require(ReplicatedStorage.Shared.LongValue)
 local Quests = require(ReplicatedStorage.Shared.Defs.Quests)
 local QuestRules = require(script.Parent.QuestRules)
 local RateLimit = require(script.Parent.RateLimit)
@@ -29,10 +30,9 @@ local function today(): number
 	return RewardRules.dayOf(os.time())
 end
 
-local function writeAttribute(player: Player, profile: Profile.Profile)
+local function writeView(player: Player, profile: Profile.Profile)
 	local view = QuestRules.view(profile.quests)
 	-- Coins as they would be paid now (a pass may multiply them), so the panel shows the real number.
-	-- A pass bought in this visit shows from the next change of the profile on.
 	for _, list in { view.starter, view.daily } do
 		for _, entry in list do
 			local def = Quests.get(entry.id)
@@ -41,7 +41,7 @@ local function writeAttribute(player: Player, profile: Profile.Profile)
 			end
 		end
 	end
-	player:SetAttribute("Quests", HttpService:JSONEncode(view))
+	LongValue.set(player, "Quests", HttpService:JSONEncode(view))
 end
 
 local function refresh(player: Player, profile: Profile.Profile)
@@ -51,7 +51,7 @@ local function refresh(player: Player, profile: Profile.Profile)
 			QuestRules.refresh(draft.quests, day)
 		end)
 	else
-		writeAttribute(player, profile)
+		writeView(player, profile)
 	end
 end
 
@@ -130,7 +130,7 @@ function QuestService.start()
 		return
 	end
 	started = true
-	DataService.onChanged(writeAttribute)
+	DataService.onChanged(writeView)
 	DataService.onLoaded(refresh)
 	MatchService.onRoundEnded(onRoundEnded)
 	MatchService.onMatchEnded(onMatchEnded)
@@ -163,6 +163,19 @@ function QuestService.start()
 	end)
 	if not hooked then
 		warn(`[DD] quests: shop purchases are not counted: {message}`)
+	end
+	-- Passes are known only after the profile, and VIP changes what a quest pays.
+	local watching, reason = pcall(function()
+		local products = (require :: any)(script.Parent.ProductService)
+		products.onPassesChanged(function(player: Player)
+			local profile = DataService.get(player)
+			if profile then
+				writeView(player, profile)
+			end
+		end)
+	end)
+	if not watching then
+		warn(`[DD] quests: pass rewards show late: {reason}`)
 	end
 	local request = ReplicatedStorage.Shared.Remotes.QuestRequest :: RemoteEvent
 	request.OnServerEvent:Connect(onRequest)

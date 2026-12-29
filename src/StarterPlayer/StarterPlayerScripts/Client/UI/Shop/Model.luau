@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Defs = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Defs")
 local Cosmetics = (require :: any)(Defs:WaitForChild("Cosmetics"))
 local Products = (require :: any)(Defs:WaitForChild("Products"))
+local LongValue = (require :: any)(Defs.Parent:WaitForChild("LongValue"))
 local Kit = require(script.Parent.Parent:WaitForChild("Kit")) :: any
 
 export type View = {
@@ -34,10 +35,10 @@ local Model = {}
 Model.KINDS = { "Disc", "Trail", "KO" }
 Model.TABS = { "원반 스킨", "궤적", "KO 이펙트", "코인·패스" }
 Model.PRODUCTS_TAB = 4
+-- The list of owned ids is not here: it is the StringValue Owned under the player (LongValue).
 Model.ATTRIBUTES = {
 	"Coins",
 	"Level",
-	"Owned",
 	"EquipDisc",
 	"EquipTrail",
 	"EquipKO",
@@ -48,7 +49,7 @@ Model.ATTRIBUTES = {
 }
 
 function Model.read(player: Instance): View
-	local coins, level, list = player:GetAttribute("Coins"), player:GetAttribute("Level"), player:GetAttribute("Owned")
+	local coins, level, list = player:GetAttribute("Coins"), player:GetAttribute("Level"), LongValue.get(player, "Owned")
 	local owned = {}
 	if type(list) == "string" then
 		for _, id in string.split(list, ",") do

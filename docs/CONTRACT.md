@@ -919,3 +919,43 @@ C가 만들면서 정해진 것 (2026-12-30, C 보고에서. 리드는 문법만
 - `RewardService.preview(player, reason, base)`: 지금 주면 얼마가 나가는지만 계산한다 (주지 않는다).
 - `Quests` Attribute의 각 줄에 `reward`(실제 지급액)가 들어간다. 클라이언트는 그 값이 있으면 그 값을, 없으면 정의 표의 값을 보여 준다. 이번 접속에서 패스를 샀으면 프로필이 다음에 바뀔 때부터 새 값이 보인다.
 - 초보 과제가 넷이 되어 PC 과제 칸(최대 여섯 줄)에는 처음에 초보 4줄과 일일 2줄이 보인다. 초보 과제를 하나 받으면 일일 셋이 다 보인다.
+
+## 17. 테스트 단계에서 바뀐 것 (2026-12-30)
+
+M4와 M5를 다 만든 뒤 처음으로 띄워 보고, 로직 테스트와 코드 점검을 돌려서 나온 것이다. 위 절과 다른 곳은 이 절이 맞다.
+
+### 17.1 긴 글은 Attribute가 아니라 StringValue (`Shared.LongValue`)
+
+- 이 플레이스(Server Authority)에서는 Attribute 문자열이 50자를 넘으면 `SetAttribute`가 오류를 낸다 (`Attribute string value exceeds 50 character limit`). 한 인스턴스의 Attribute는 64개까지, 이름도 50자까지다. Player, Workspace, ReplicatedStorage, ServerStorage 어디서나 같다.
+- JSON이나 id 목록처럼 길어질 수 있는 글은 같은 이름의 StringValue 자식에 쓴다. `ReplicatedStorage.Shared.LongValue`:
+  - `LongValue.set(parent, name, text)`: 서버가 쓴다. 없으면 만든다.
+  - `LongValue.get(parent, name) -> string?`: 아직 없으면 nil.
+  - `LongValue.observe(parent, name, fn(text?)) -> 끊는 함수`: 지금 값으로 한 번, 바뀔 때마다, 나중에 생길 때도 부른다.
+- 옮긴 것:
+
+  | 전 (Attribute) | 지금 (StringValue) | 쓰는 곳 | 읽는 곳 |
+  |---|---|---|---|
+  | Player `Quests` (15.2, 15.5) | `Player.Quests` | `QuestService` | `Client.UI.Quests` |
+  | Player `Owned` (15.4) | `Player.Owned` | `ShopService` | `Client.UI.Shop.Model`, `Client.UI.Shop` |
+  | `Leaderboards`의 `Wins`, `BestStreak` (15.6) | `ReplicatedStorage.Leaderboards.Wins`, `.BestStreak` | `LeaderboardService` | `Client.UI.Boards` |
+
+- Player Attribute `Settings`(JSON)는 그대로 둔다. 키가 둘이라 가장 길어도 27자다. 설정을 더하면 50자를 넘는지 먼저 센다.
+- 숫자와 불리언 Attribute(`Coins`, `Level`, `DataReady`, `Pass...`, `Equip...` 등)는 그대로다.
+
+### 17.2 저장과 보상 (T1이 고쳤고 `DataTests`에 검사가 있다)
+
+- Studio에서는 저장소 이름에 `_Studio`가 붙는다 (`DD_Profile_v1_Studio`). Studio에서 API 접근을 켜고 디버그 훅을 써도 라이브 프로필이 안 바뀐다.
+- 나갈 때의 마지막 저장이 4번 실패하면 10, 20, 40초 뒤에 다시 4번씩 시도한다 (합쳐 약 100초). 그 사이 서버 종료가 시작되면 기다림을 끊고 바로 한 번 더 저장한다. 다른 서버가 잠금을 가져갔으면 쓰지 않는다.
+- "나가면 패배"는 매치 폴더의 `Slot`을 보지 않는다. `RewardService`가 라운드가 시작될 때 참가자를 `seats[매치 이름][UserId]`에 적어 두고, 나갈 때 그 표를 본다. 2v2에서 캐릭터를 리셋한 뒤 나가도 패배가 남는다. 정산된 사람은 다시 세지 않는다.
+- 내 팀이 이미 `Config.WinScore`에 닿은 뒤(마지막 점수 직후의 쉬는 시간)에 나가면 패배로 세지 않는다. 전적과 연승은 그대로이고 그 판의 보상은 없다.
+- 콘솔 줄: `[DD] M1 <UserId> quit: counted as a loss` (전에는 `slot1`).
+- VIP 패스가 확인되면 과제 칸의 지급액이 바로 다시 적힌다 (`ProductService.onPassesChanged`를 `QuestService`가 `pcall` 안에서 듣는다). 16.4의 "프로필이 다음에 바뀔 때부터"는 이제 틀리다.
+- 못 고친 것: 서버가 닫힐 때 `PlayerRemoving`이 `BindToClose`보다 먼저 오면 매치 중이던 사람이 패배로 기록될 수 있다.
+
+### 17.3 클라이언트 (리드가 고쳤다)
+
+- `LobbyHud`는 `Settings`와 `Shop`을 `pcall`로 읽는다. 하나가 깨져도 코인·레벨 줄, 대기 취소, 봇 채우기는 뜬다.
+- `Kit`은 `Cards`(상점 카드)를 `pcall`로 읽는다. 깨져도 `Hud`, `TouchButtons`, `MatchResult`는 뜬다.
+- 과제 받기 요청은 3초 안에 과제 목록이 안 바뀌면 다시 보낸다. 설정 요청은 2초 뒤 `Settings` Attribute에 값이 없으면 다시 보낸다 (두 번까지).
+- 로비의 코인 숫자는 `DataReady`가 true가 된 뒤의 값을 기준으로 잡는다. 접속할 때 0에서 잔액으로 바뀌는 것은 번 것으로 치지 않는다.
+- 안 고친 것: `DiscView`와 `Effects`는 꾸미기 모양 모듈(`TrailStyles`, `KoStyles`, `DiscPatterns`)을 그대로 `require`한다. 그 모듈이 깨지면 원반이 안 그려진다. 지금은 `CosmeticsTests`가 모양 모듈을 돌려 보는 것으로 막는다.

@@ -1,6 +1,7 @@
 --!strict
 -- Saves player settings. SettingsRequest takes ("Set", key, value); there is no answer.
--- The Settings attribute is profile.settings as JSON.
+-- The Settings attribute is profile.settings as JSON. Setting an attribute text over 50 characters is an error:
+-- with more settings, move it to Shared.LongValue (ShopTests checks the length).
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")

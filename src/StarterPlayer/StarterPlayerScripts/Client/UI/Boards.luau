@@ -12,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 local Cosmetics =
 	(require :: any)(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Defs"):WaitForChild("Cosmetics"))
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
+local LongValue = (require :: any)(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("LongValue"))
 
 local COLOR = Kit.COLOR
 local DAY = 86400
@@ -269,10 +270,10 @@ local function followLeaderboard(board: any)
 	end
 	for _, list in LISTS do
 		local key = list.key
-		folder:GetAttributeChangedSignal(key):Connect(function()
-			board.draw(key, folder:GetAttribute(key))
+		-- StringValue children of the folder: the JSON is longer than an attribute may be (LongValue).
+		LongValue.observe(folder, key, function(text: string?)
+			board.draw(key, text)
 		end)
-		board.draw(key, folder:GetAttribute(key))
 	end
 end
 

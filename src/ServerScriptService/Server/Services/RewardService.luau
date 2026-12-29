@@ -25,7 +25,11 @@ local RewardService = {}
 local multipliers: { [string]: Multiplier } = {}
 local settled: { [number]: { [number]: MatchRules.Reward } } = {} -- [last RoundId of the match][UserId]
 local settledOrder: { number } = {}
-local leftEarly: { [string]: { [number]: boolean } } = {} -- [match name][UserId], loss already counted
+-- Who plays in a running match: [match name][UserId]. The folder's slots do not tell, because a slot is
+-- freed when the character is lost. `closed`: leaving costs nothing (more), because the loss is already
+-- counted, the match is settled, or their team has already won it.
+type Seat = { player: Player, closed: boolean }
+local seats: { [string]: { [number]: Seat } } = {}
 local started = false
 
 -- Analytics ------------------------------------------------------------------
@@ -152,7 +156,9 @@ local function settle(result: MatchHooks.Result, participant: MatchHooks.ResultP
 	if result.cancelled or participant.isBot then
 		return nil
 	end
-	local player = Players:GetPlayerByUserId(participant.id)
+	local seat = seats[result.matchName] and seats[result.matchName][participant.id]
+	-- Someone who just quit may be out of Players while their profile is still open.
+	local player = Players:GetPlayerByUserId(participant.id) or (seat and seat.player)
 	local profile = player and DataService.get(player)
 	if not player or not profile then
 		return nil
@@ -162,9 +168,8 @@ local function settle(result: MatchHooks.Result, participant: MatchHooks.ResultP
 	if known then
 		return known
 	end
-	local early = leftEarly[result.matchName]
-	if early and early[participant.id] then
-		return nil -- left the game, came back, and the match went on without them
+	if participant.gone and seat and seat.closed then
+		return nil -- quit and came back, or left after the winning point
 	end
 	local outcome = RewardRules.match(result, participant, {
 		streak = profile.streak,
@@ -190,6 +195,9 @@ local function settle(result: MatchHooks.Result, participant: MatchHooks.ResultP
 	end)
 	if not ok then
 		return nil
+	end
+	if seat then
+		seat.closed = true
 	end
 	local granted = RewardService.grant(player, "Match", outcome.base)
 	local reward = RewardRules.reward(outcome, granted)
@@ -217,45 +225,44 @@ local function onMatchEnded(result: MatchHooks.Result)
 			RewardService.onboard(player, 3, "FirstMatchEnd")
 		end
 	end
-	leftEarly[result.matchName] = nil
+	seats[result.matchName] = nil
 end
 
 -- A person who quits the game is no longer here when the match ends: the loss is counted on the way out.
 local function onReleasing(player: Player, isClosing: boolean)
-	local root = workspace:FindFirstChild("Matches")
-	if isClosing or not root then
+	if isClosing then
 		return -- a shutdown is nobody's loss
 	end
-	for _, folder in root:GetChildren() do
-		local phase = folder:GetAttribute("Phase")
-		if folder:GetAttribute("Mode") == "Practice" or not (phase == "Round" or phase == "RoundEnd") then
-			continue
-		end
-		for slot = 1, MAX_SLOTS do
-			if folder:GetAttribute("Slot" .. slot) == player.UserId then
-				if DataService.update(player, countLoss) then
-					local early = leftEarly[folder.Name] or {}
-					early[player.UserId] = true
-					leftEarly[folder.Name] = early
-					print(`[DD] {folder.Name} slot{slot} quit: counted as a loss`)
-				end
-				return
-			end
+	for name, seated in seats do
+		local seat = seated[player.UserId]
+		if seat and seat.player == player and not seat.closed and DataService.update(player, countLoss) then
+			seat.closed = true
+			print(`[DD] {name} {player.UserId} quit: counted as a loss`)
 		end
 	end
 end
 
--- Match starts are read from the folder's Phase: there is no start hook.
+-- Seats are read from the folder when its Phase changes: there is no start hook.
 local function watchMatch(folder: Instance)
 	local function check()
-		if folder:GetAttribute("Phase") ~= "Round" or folder:GetAttribute("Mode") == "Practice" then
+		local phase = folder:GetAttribute("Phase")
+		if folder:GetAttribute("Mode") == "Practice" or not (phase == "Round" or phase == "RoundEnd") then
 			return
 		end
+		local seated = seats[folder.Name] or {}
+		seats[folder.Name] = seated
 		for slot = 1, MAX_SLOTS do
 			local id = folder:GetAttribute("Slot" .. slot)
 			local player = if type(id) == "number" and id > 0 then Players:GetPlayerByUserId(id) else nil
-			if player then
+			if not player then
+				continue
+			end
+			local seat = seated[player.UserId] or { player = player, closed = false }
+			seated[player.UserId] = seat
+			if phase == "Round" then
 				matchStarted(player)
+			elseif (folder:GetAttribute("Score" .. MatchRules.teamOfSlot(slot)) or 0) :: number >= Config.WinScore then
+				seat.closed = true -- won: quitting in the pause after the last point is no loss
 			end
 		end
 	end

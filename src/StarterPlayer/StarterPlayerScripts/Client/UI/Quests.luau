@@ -1,7 +1,7 @@
 --!strict
 -- Lobby quest list on the left edge, below the chat window. Read only: no buttons, touches pass through.
 -- Finished quests are claimed by themselves, one by one; the server checks every claim.
--- Data: player attribute Quests (JSON, contract 15.5). Names and rewards: Shared.Defs.Quests.
+-- Data: StringValue Quests under the player (JSON, contract 15.5; too long for an attribute). Names and rewards: Shared.Defs.Quests.
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -11,6 +11,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Defs = (require :: any)(Shared:WaitForChild("Defs"):WaitForChild("Quests"))
+local LongValue = (require :: any)(Shared:WaitForChild("LongValue"))
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 
@@ -18,6 +19,7 @@ local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
 local POLL = 0.25
 local CLAIM_GAP = 0.5 -- the server takes one request per 0.3 seconds
+local RESEND = 3 -- a claim the server dropped (rate limit) goes out again
 local TOAST_GAP = 2.2 -- a toast stays for two seconds
 local TOAST_TOP = 90 -- below the offer to fill a pad with bots
 local MAX_ROWS = 6
@@ -246,7 +248,7 @@ end
 local started = false
 local current: Data? = nil
 local known: { [string]: boolean }? = nil -- claimed state last seen; nil before the first read
-local sent: { [string]: boolean } = {} -- claims waiting for the attribute to change
+local sent: { [string]: number } = {} -- when each claim went out; cleared when the list changes
 local toasts: { string } = {}
 local nextClaim = 0
 local nextToast = 0
@@ -280,8 +282,9 @@ local function claimNext(data: Data)
 	end
 	for _, list in { data.starter, data.daily } do
 		for _, entry in list do
-			if not entry.claimed and entry.progress >= entry.goal and not sent[entry.id] then
-				sent[entry.id] = true
+			local at = sent[entry.id]
+			if not entry.claimed and entry.progress >= entry.goal and (not at or os.clock() - at >= RESEND) then
+				sent[entry.id] = os.clock()
 				nextClaim = os.clock() + CLAIM_GAP
 				remote:FireServer("Claim", entry.id)
 				return
@@ -325,10 +328,10 @@ function Quests.start()
 	started = true
 	local player = Players.LocalPlayer
 	local refs = Quests.build(player:WaitForChild("PlayerGui"))
-	player:GetAttributeChangedSignal("Quests"):Connect(function()
-		onData(refs, player:GetAttribute("Quests"))
+	-- Quests is a StringValue under the player: the JSON is longer than an attribute may be (LongValue).
+	LongValue.observe(player, "Quests", function(text: string?)
+		onData(refs, text)
 	end)
-	onData(refs, player:GetAttribute("Quests"))
 	while true do
 		update(refs)
 		task.wait(POLL)

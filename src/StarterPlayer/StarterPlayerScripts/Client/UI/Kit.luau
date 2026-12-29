@@ -439,9 +439,20 @@ end
 
 -- ---------------------------------------------------------------- larger parts in child modules
 
-for _, name in { "Ability", "Cards" } do
-	for key, value in (require :: any)(script:WaitForChild(name)) do
-		Kit[key] = value
+for key, value in (require :: any)(script:WaitForChild("Ability")) do
+	Kit[key] = value
+end
+-- The cosmetic cards are for the shop only: when they do not load, the match screens still work.
+do
+	local ok, cards = pcall(function()
+		return (require :: any)(script:WaitForChild("Cards"))
+	end)
+	if ok then
+		for key, value in cards do
+			Kit[key] = value
+		end
+	else
+		warn(`[DD] kit: Cards did not load: {cards}`)
 	end
 end
 

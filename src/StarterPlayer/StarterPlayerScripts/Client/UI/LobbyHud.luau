@@ -11,8 +11,19 @@ local Workspace = game:GetService("Workspace")
 
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local PadInfo = require(script.Parent:WaitForChild("PadSigns"):WaitForChild("PadInfo")) :: any
-local Settings = require(script.Parent:WaitForChild("Settings")) :: any
-local Shop = require(script.Parent:WaitForChild("Shop")) :: any
+-- The settings window and the shop are extras: when one does not load, the lobby bar still works.
+local function extra(name: string): any
+	local ok, module = pcall(function()
+		return (require :: any)(script.Parent:WaitForChild(name))
+	end)
+	if not ok then
+		warn(`[DD] lobby bar: {name} did not load: {module}`)
+		return nil
+	end
+	return module
+end
+local Settings = extra("Settings")
+local Shop = extra("Shop")
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 
 local COLOR = Kit.COLOR
@@ -346,15 +357,18 @@ local function watchStats(refs: any)
 	draw()
 	local function onCoins()
 		local coins = player:GetAttribute("Coins")
-		if type(coins) == "number" then
-			-- The first value is the loaded balance, not a gain.
-			if lastCoins and coins > lastCoins then
-				coinsGained = true
-			end
-			lastCoins = coins
+		-- Before the data is loaded the server shows 0: the loaded balance is the start, not a gain.
+		if type(coins) ~= "number" or player:GetAttribute("DataReady") ~= true then
+			lastCoins = nil
+			return
 		end
+		if lastCoins and coins > lastCoins then
+			coinsGained = true
+		end
+		lastCoins = coins
 	end
 	player:GetAttributeChangedSignal("Coins"):Connect(onCoins)
+	player:GetAttributeChangedSignal("DataReady"):Connect(onCoins)
 	onCoins()
 end
 
@@ -367,10 +381,18 @@ function LobbyHud.start()
 	local refs = LobbyHud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	watchStats(refs)
 	refs.shop.onPress(function()
-		Settings.close()
-		Shop.open()
+		if Settings then
+			Settings.close()
+		end
+		if Shop then
+			Shop.open()
+		end
 	end)
-	refs.settings.onPress(Settings.open)
+	refs.settings.onPress(function()
+		if Settings then
+			Settings.open()
+		end
+	end)
 	refs.queue.cancel.onPress(onCancel)
 	refs.ask.fill.onPress(onFill)
 	refs.ask.wait.onPress(function()
@@ -384,7 +406,7 @@ function LobbyHud.start()
 	while true do
 		update(refs)
 		-- In a window the direction pad moves the selection.
-		local keys = view.queue ~= "" and not Shop.isOpen() and not Settings.isOpen()
+		local keys = view.queue ~= "" and not (Shop and Shop.isOpen()) and not (Settings and Settings.isOpen())
 		if context.Enabled ~= keys then
 			context.Enabled = keys
 		end

@@ -1,6 +1,6 @@
 --!strict
--- Two global boards (wins, best streak) in OrderedDataStores, published as JSON attributes on
--- ReplicatedStorage.Leaderboards. Players in this server are laid over the stored top list, so a fresh win shows
+-- Two global boards (wins, best streak) in OrderedDataStores, published as JSON in StringValues under
+-- ReplicatedStorage.Leaderboards (an attribute holds 50 characters at most). Players in this server are laid over the stored top list, so a fresh win shows
 -- at once, and when the stores cannot be used the board simply lists this server.
 
 local DataStoreService = game:GetService("DataStoreService")
@@ -10,6 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserService = game:GetService("UserService")
 
+local LongValue = require(ReplicatedStorage.Shared.LongValue) :: any
 local DataService = require(script.Parent.DataService) :: any
 
 local STEP = 5 -- seconds between publishes
@@ -17,10 +18,11 @@ local WRITE_EVERY = 60
 local READ_EVERY = 120
 local TOP = 10
 local UNKNOWN_NAME = "플레이어"
+local STORE_SUFFIX = if RunService:IsStudio() then "_Studio" else "" -- test scores stay off the live boards
 
 type Entry = { userId: number, name: string, value: number }
 type Board = {
-	key: string, -- attribute name
+	key: string, -- name of the StringValue
 	field: string, -- profile field
 	storeName: string,
 	store: any,
@@ -29,7 +31,7 @@ type Board = {
 }
 
 local function newBoard(key: string, field: string, storeName: string): Board
-	return { key = key, field = field, storeName = storeName, store = nil, top = {}, pending = {} }
+	return { key = key, field = field, storeName = storeName .. STORE_SUFFIX, store = nil, top = {}, pending = {} }
 end
 
 local BOARDS: { Board } = {
@@ -43,6 +45,7 @@ local current: { [Player]: { [string]: number } } = {} -- values of the players 
 local names: { [number]: string } = {}
 local folder: Folder? = nil
 local storesOff = false
+local budgetNoted = false
 local started = false
 
 -- Highest first, ties by user id so the order never flickers. Zero is not a score.
@@ -109,7 +112,15 @@ local function hasBudget(): boolean
 			DataStoreService:GetRequestBudgetForRequestType(Enum.DataStoreRequestType.OrderedRead)
 		)
 	end)
-	return ok and left > 0
+	if ok and left > 0 then
+		return true
+	end
+	-- Said once: a short pause is harmless, but a budget that never comes means no score is ever stored.
+	if not budgetNoted then
+		budgetNoted = true
+		warn(`[DD] leaderboard: scores are waiting, no write budget ({left})`)
+	end
+	return false
 end
 
 -- Writes the changed values. Whatever does not fit in the budget stays for the next round.
@@ -215,8 +226,8 @@ function LeaderboardService.publish()
 			table.insert(entries, entry)
 		end
 		local json = LeaderboardService.encode(LeaderboardService.rank(entries, TOP))
-		if target:GetAttribute(board.key) ~= json then
-			target:SetAttribute(board.key, json)
+		if LongValue.get(target, board.key) ~= json then
+			LongValue.set(target, board.key, json)
 		end
 	end
 end
@@ -256,7 +267,7 @@ function LeaderboardService.start()
 	local new = Instance.new("Folder")
 	new.Name = "Leaderboards"
 	for _, board in BOARDS do
-		new:SetAttribute(board.key, "[]")
+		LongValue.set(new, board.key, "[]")
 	end
 	new.Parent = ReplicatedStorage
 	folder = new
@@ -286,6 +297,7 @@ function LeaderboardService.start()
 		task.delay(STEP, loop)
 	end
 	task.spawn(loop)
+	game:BindToClose(LeaderboardService.flush) -- the scores of the last minute
 end
 
 return LeaderboardService

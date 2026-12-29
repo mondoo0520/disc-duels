@@ -20,6 +20,8 @@ local View = require(script:WaitForChild("View")) :: any
 
 local POLL = 0.1
 local SEND_GAP = 0.4 -- the server takes one request per 0.2 seconds
+local RESEND = 2 -- a request the server dropped goes out again, MAX_RESEND times
+local MAX_RESEND = 2
 local CONTEXT_NAME = "GameplayContext" -- made by the server, see Simulation
 local ACTIONS = { Disc = "ThrowAction", Parry = "ParryAction", Dash = "DashAction" }
 local MOUSE = {
@@ -53,6 +55,7 @@ local request: RemoteEvent? = nil
 local values: { [string]: number } = {}
 local picked: { [string]: boolean } = {} -- chosen on this visit: a late attribute does not undo it
 local unsent: { [string]: boolean } = {}
+local resent: { [string]: number } = {}
 local sending = false
 
 for _, setting in Defs.LIST do
@@ -76,6 +79,16 @@ local function set(key: string, value: number)
 	APPLY[key](value)
 end
 
+-- What the server has for one setting; nil when it has none.
+local function savedValue(key: string): any
+	local text = player:GetAttribute("Settings")
+	if type(text) ~= "string" then
+		return nil
+	end
+	local ok, saved = pcall(HttpService.JSONDecode, HttpService, text)
+	return if ok and type(saved) == "table" then saved[key] else nil
+end
+
 -- Sends the last choice of every changed setting. Without loaded data the choices wait here.
 local function flush()
 	if sending then
@@ -89,7 +102,17 @@ local function flush()
 				break
 			end
 			unsent[key] = nil
-			request:FireServer("Set", key, values[key])
+			local value = values[key]
+			request:FireServer("Set", key, value)
+			-- The Settings attribute is the receipt: without it the request goes out again.
+			task.delay(RESEND, function()
+				local lost = not unsent[key] and isSaved() and values[key] == value and savedValue(key) ~= value
+				if lost and (resent[key] or 0) < MAX_RESEND then
+					resent[key] = (resent[key] or 0) + 1
+					unsent[key] = true
+					flush()
+				end
+			end)
 			task.wait(SEND_GAP)
 		end
 		sending = false
@@ -121,6 +144,7 @@ local function onPick(key: string, value: number)
 	set(key, value)
 	picked[key] = true
 	unsent[key] = true
+	resent[key] = nil
 	flush()
 	draw()
 	if key == "Sound" then
