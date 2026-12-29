@@ -419,6 +419,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 | C1 매치 UI | `Client.UI.Kit`(새로), `Client.UI.Hud`, `Client.UI.TouchButtons`, `Client.UI.MatchResult`(새로), `Client.Controllers.Camera`, `Client.Main` | 첫 묶음 |
 | B 서버 | `ServerScriptService.Server.*` | A가 끝난 뒤 |
 | C2 로비 UI | `Client.UI.LobbyHud`, `Client.UI.PadSigns`, `Client.UI.Boards`, `Client.UI.Shop`(껍데기) (모두 새로) | C1의 `Kit`이 생긴 뒤 |
+| F 액션감 | `Client.Controllers.Effects`(자식 포함), `Client.Controllers.Audio`, `Client.Controllers.DiscView`(자식 포함), `Client.Controllers.Camera`(흔들림과 밀림만) | C1이 끝난 뒤 |
 | 리드 | `ReplicatedStorage.Shared.*` | 먼저 |
 
 `Client.Main`은 C1이 고친다. C2의 모듈 이름(`LobbyHud`, `PadSigns`, `Boards`, `Shop`)을 시작 목록에 넣고 없으면 건너뛴다.
@@ -460,7 +461,9 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 ### 14.6 매치 끝 (승리 화면, 코인 내역, 재대결)
 
-- 마지막 라운드 뒤 단계는 `Result`다. 매치 Folder에 `Winner`, `ResultAtClock`, `ResultEndsAtClock`, `Rematch1`~`Rematch4`(누가 재대결을 눌렀는지)를 적는다.
+- 마지막 라운드 뒤 단계는 `Result`다 (6.1의 `Phase` 값에 더한다). 매치 Folder에 `Winner`, `ShowcaseSlot`(이긴 팀에서 마지막 KO를 낸 자리. 모르면 이긴 팀의 가장 작은 자리), `ResultAtClock`, `ResultEndsAtClock`, `Rematch1`~`Rematch4`(누가 재대결을 눌렀는지, boolean)를 적는다.
+- `Result` 동안 시뮬레이션은 아무도 못 움직이고 못 쓰게 하고, 날던 원반은 주인 손으로 되돌린다. 캐릭터를 옮기지는 않는다 (승자는 마지막에 서 있던 자리에 선다).
+- 클라이언트가 잡는 사람: 내가 이긴 팀이면 나, 아니면 `ShowcaseSlot`.
 - `Result`의 처음 `Config.ResultShowcaseTime` 동안은 승자 보여주기다: 승자가 경기장에 서 있고 카메라가 승자를 잡는다. 승자의 원반 스킨, KO 이펙트, 이름이 크게 보인다 (`PLAN.md` 8.3의 3번). 그 뒤에 결과 창이 뜬다.
 - `Result`에 들어갈 때 서버가 사람 참가자마다 `MatchResult`를 보낸다:
 
@@ -478,7 +481,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 - 줄의 id: `RoundWins`, `Played`, `Win`, `Streak`, `Double`. M3의 클라이언트는 줄이 비어 있으면 다섯 줄을 "–"로 그린다. `Double` 줄은 패스가 없으면 흐리게 보이고 누를 수 없다.
 - 값은 `MatchService.setResultProvider(fn)`으로 채운다: 인자는 결과 알림 표와 참가자, 돌려주는 값은 위 표의 `lines`, `total`, `doubled`, `xp`. M3의 기본 제공자는 빈 값을 돌려준다. M4의 `RewardService`가 이 자리에 붙고, 코인을 주는 것도 그 안의 함수 하나다 (`PLAN.md` 8.5의 3번, 4번).
-- 재대결: 사람 참가자가 모두 `"Rematch"`를 누르면 (봇은 늘 동의) 같은 참가자, 같은 경기장으로 점수를 비우고 새 매치를 시작한다. 누구든 `"ToLobby"`를 누르거나 `ResultEndsAtClock`이 지나면 모두 로비로 돌아간다.
+- 재대결: 사람 참가자가 모두 `"Rematch"`를 누르면 (봇은 늘 동의) 같은 매치 Folder와 경기장을 그대로 쓴다. 점수와 `Winner`, `Rematch1`~`Rematch4`를 비우고 새 `RoundId`로 9절의 4번부터 다시 간다 (`IntroPause` 포함). 결과 훅에는 새 매치로 잡힌다. 누구든 `"ToLobby"`를 누르거나 `ResultEndsAtClock`이 지나면 모두 로비로 돌아간다.
 - 결과 창에는 구매 창을 띄우는 버튼이 없다.
 
 ### 14.7 경기장 3종
@@ -498,8 +501,8 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 | 경로 | 무엇 |
 |---|---|
-| `SpawnLocation` | 로비 가운데. 연습 패드를 보고 선다 |
-| `Pads.*` | 14.4. `Pads`는 스트리밍으로 빠지지 않게 Persistent |
+| `Spawn` (SpawnLocation) | 로비 가운데. 연습 패드를 보고 선다. 이름은 M1 그대로 `Spawn` |
+| `Pads.*` | 14.4. 패드 Model마다 `ModelStreamingMode`를 Persistent로 둔다 (`Shop.Kiosk`, `Boards.*`도 같다) |
 | `Shop.Kiosk` | 상점 키오스크 Model. 안에 `Prompt` 파트 (C2가 `ProximityPrompt`를 붙인다). 결투 패드로 가는 길목에 둔다 |
 | `Boards.DailyShop` | "오늘의 상점" 전광판. `Screen` 파트 16×9스터드 (C2가 `SurfaceGui`를 붙인다). 결투 패드에서 기다릴 때 보이는 자리 |
 | `Boards.Leaderboard` | 리더보드 전광판 자리. `Screen` 파트. 내용은 M4 |
@@ -521,3 +524,13 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 | `SkipResult` | 매치 이름, `"Rematch"` 또는 `"ToLobby"` | 결과 단계를 그 선택으로 끝낸다 |
 
 콘솔 줄: `[DD] pad Duel1: starting (1v1)`, `[DD] M1 result: rematch`, `[DD] M1 result: to lobby`, `[DD] P1 practice start`, `[DD] P1 practice closed`.
+
+### 14.11 액션감 (사용자 지정, 2026-12-29)
+
+싸움 게임 여러 개의 타격감 내는 방식을 참고해 액션감이 느껴지게 한다. 판정과 규칙은 건드리지 않고 보이는 것과 들리는 것만 바꾼다.
+
+- 볼 것: 맞는 순간의 멈칫, 화면 흔들림과 밀림, 소리의 겹침과 높낮이, KO 연출, 받아치기 성공의 손맛, 던질 때의 반동.
+- 멈칫은 보이는 것만 멈춘다 (보이는 원반, 이펙트, 카메라). 시뮬레이션의 시간과 Attribute는 그대로다.
+- 흔들림 세기는 `Client.Controllers.Camera`의 함수 하나로 넣는다: `Camera.addShake(strength: number, duration: number)`, `Camera.addPunch(direction: Vector3, strength: number)`. 세기에는 상한을 두고, 설정창(M5)이 끌 수 있게 배율 변수 하나를 둔다.
+- 내 공격과 상대 공격의 색 구분, 경고색, 화면 가운데 60%를 비우는 규칙은 그대로 지킨다. 화면 전체를 덮는 번쩍임은 0.1초를 넘기지 않는다.
+- 본 영상의 주소와 가져온 점은 `docs/research-dev/feel-notes.md`에 적는다.
