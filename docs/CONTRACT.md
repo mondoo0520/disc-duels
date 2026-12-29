@@ -261,8 +261,8 @@ M3부터는 그때 표를 늘린다.
 
 | 약속 | 내용 | 담당 | 단계 |
 |---|---|---|---|
-| 낀 꾸미기 | Player(봇은 봇 Model)의 Attribute `EquipDisc`, `EquipTrail`, `EquipKO` (string id). 서버만 쓴다. 없으면 `"default"` | M2는 B(기본값 넣기), M4는 데이터 파트 | M2 |
-| 꾸미기 표 | `ReplicatedStorage.Shared.Defs.Cosmetics`: id마다 `kind`(`Disc`, `Trail`, `KO`), `rarity`, `price`(코인. 없으면 못 삼), `source`(`Default`, `Coins`, `Level`, `Pass`), 그리는 데 쓰는 값. M2에는 `default`와 시험용 하나씩만 | 리드 | M2 |
+| 낀 꾸미기 | Player(봇은 봇 Model)의 Attribute `EquipDisc`, `EquipTrail`, `EquipKO` (string id). 서버만 쓴다. 없거나 모르는 id면 그 종류의 기본값 (`disc_default`, `trail_default`, `ko_default`) | M2는 B(기본값 넣기), M4는 데이터 파트 | M2 |
+| 꾸미기 표 | `ReplicatedStorage.Shared.Defs.Cosmetics` (만들어 둠): `Cosmetics.get(kind, id)`, `exists(kind, id)`, `list(kind)`, `defaultId(kind)`. 항목은 `id`, `kind`(`Disc`, `Trail`, `KO`), `name`, `rarity`, `source`(`Default`, `Coins`, `Level`, `Pass`), `price`(코인. 없으면 못 삼), `look`(그리는 데 쓰는 값). M2에는 기본값과 시험용(`disc_test`, `trail_test`, `ko_test`)만 있다. `look`에 값이 더 필요하면 C가 보고에 적고 리드가 넣는다 | 리드 | M2 |
 | 외형 그리기 | 클라이언트는 주인의 `Equip...` id로 꾸미기 표를 찾아 원반, 궤적, KO 이펙트를 그린다. 판정 크기와 보이는 크기는 스킨과 무관하게 같다. 내 것과 상대 것을 가르는 테두리 색과 경고색은 꾸미기 표와 따로 두고 스킨이 덮지 못한다 | C | M2 |
 | KO 기록 | HumanoidRootPart Attribute `KOBySlot`(맞힌 원반의 `AttackSlot`, 강제 KO면 0), `KOBounces`(그 원반의 `Bounces`). `KO`와 같은 스텝에 서버가 쓰고 라운드 초기화 때 비운다 | A | M2 |
 | 결과 알림 | `MatchService.onRoundEnded(fn)`, `MatchService.onMatchEnded(fn)`. 서버 안에서만 쓰는 콜백 등록. 인자는 표 하나: 매치 이름, 모드, 봇전 여부, 이긴 팀(무승부 0), 점수, 참가자별 `{id, team, isBot, koBySlot, koBounces}`, 걸린 시간, 기권 여부. 보상, 과제, 연승, 리더보드, 분석 이벤트가 여기에 붙는다 | B | M2 |
@@ -292,3 +292,77 @@ M1은 이 약속이 생기기 전에 만들었다. M1의 원반 외형과 색은
 - 클라이언트가 만드는 보이는 원반과 섬광은 `Workspace.ClientFx`에 들어간다.
 - 테스트용 조준 고정: Client 데이터모델에서 `Client.Controllers.Input` 모듈에 Vector3 Attribute `DebugAim`을 넣는다 (Studio에서만).
 - M2를 시작할 때 `Config`로 옮길 지역 상수: `KoLinger`(1), 팀 색 둘, 궤적 길이(0.5), `CoverHeight`(9), `RootHeight`(3.2), `ExitRadius`(A는 10, B는 15로 서로 다르다. 하나로 맞춘다).
+
+## 13. M2 약속 (조작과 손맛)
+
+M2의 파트: A 시뮬레이션, B 서버, C1 입력·카메라·HUD, C2 원반·이펙트·소리. 경로는 13.6절.
+
+### 13.1 받아치기
+
+- `ParryAction`을 누른 순간 `ParryUntil = time() + Config.ParryWindow`, `ParryReadyAt = ParryUntil + Config.ParryPenalty`를 적는다. `time() < ParryReadyAt`이면 눌러도 무시한다. `canAct`가 아니면 못 쓴다. 내 원반이 나가 있어도 쓸 수 있다.
+- 받아치기 창 안에, **상대 팀의 공격**인 `Flying` 원반이 내 루트에서 수평 `Config.ParryRadius` 안에 들어오면 성공이다. 맞음 판정보다 먼저 본다.
+- 성공하면 그 원반은: `AttackSlot` = 받아친 자리, `Bounces` = 0, `Speed` = `min(Speed × Config.ParrySpeedMul, Config.MaxDiscSpeed)`, `Dir` = 받아친 사람의 조준 방향, 위치 = 받아친 사람 앞 출발 지점(던질 때와 같은 규칙), `ParrySeq` += 1. 받아친 사람은 `ParryUntil = 0`, `ParryReadyAt = time()` (다시 바로 쓸 수 있다).
+- 창이 성공 없이 끝나면 그 루트의 `ParryMissSeq` += 1 (서버만). 재사용 대기는 그대로 남는다.
+- 받아쳐진 원반은 원래 주인도 맞힐 수 있다 (1절 5번). 회수될 때는 원래 주인에게 간다.
+
+### 13.2 대시, 예비 동작, 서든데스, 바라보는 방향
+
+- 대시: `DashAction`을 누른 순간, `time() >= DashReadyAt`이고 `canAct`이면 `DashDir`(움직이는 방향, 서 있으면 보는 방향), `DashEndsAt = time() + Config.DashTime`, `DashReadyAt = time() + Config.DashCooldown`. 대시 중에는 수평 속도가 `DashDir × Config.DashSpeed`다. 무적은 없다. `DashSeq` += 1.
+- 예비 동작: 던지기 입력이 들어오면 `ThrowAt = time() + Config.ThrowWindup`을 적고, 그 시각에 그때의 조준 방향으로 원반이 나간다. 그 사이에 KO되면 안 나간다.
+- 서든데스: `MatchState.isSudden(match)`인 동안 던진 원반은 `MaxBounces = Config.SuddenMaxBounces`, 속도는 `Config.DiscSpeed × Config.SuddenSpeedMul`.
+- 바라보는 방향: 매치에서 싸움이 풀린 동안 참가자의 몸은 조준 방향(수평)을 본다. 시뮬레이션이 돌린다. 카운트다운 동안에는 `FaceN`을 본다. 로비에서는 기본 동작 그대로다.
+- KO 기록: `KO`를 켜는 스텝에 `KOBySlot`, `KOBounces`도 적는다 (11절).
+
+### 13.3 `ServerIntents` 추가와 봇
+
+```lua
+ServerIntents.forceParry(id: number)                 -- debug: press parry on the next step
+ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next step
+```
+
+- 봇은 `ServerIntents.setBot(botId, {move, aim, throw, parry, dash})`만으로 움직인다. `Simulation.Bots`가 서버 가드 안에서 읽어 사람과 같은 함수로 적용한다 (이동, 조준, 던지기, 받아치기, 대시).
+- 봇 두뇌는 B의 `BotService`가 시뮬레이션 밖에서 `Config.BotLevels[난이도]`로 돌린다: 거리 두고 옆으로 움직이기, 오차를 넣은 조준, 원반이 있으면 던지기, 날아오는 원반에 확률로 받아치기, 가끔 대시. 난이도는 1~3이고 패드의 봇은 1이다.
+
+### 13.4 디버그 훅 추가와 콘솔 기록
+
+| op | 인자 | 하는 일 |
+|---|---|---|
+| `StartBotMatch` | `userId`, `difficulty: number?`, `brain: boolean?` | 난이도(기본 1)와 두뇌 켬 여부(기본 켬)를 받는다. `brain = false`면 M1처럼 가만히 선다 |
+| `SetBotBrain` | 매치 이름, `on: boolean` | 봇 두뇌를 켜고 끈다 |
+| `PlayerParry` | `userId` | 그 플레이어가 받아치기를 누른 것으로 한다 |
+| `BotParry` | 매치 이름 | 봇이 받아치기를 누른 것으로 한다 |
+| `PlayerDash` | `userId`, `dir: Vector3?` | 대시 |
+| `SetEquip` | 참가자 id, 종류(`Disc`, `Trail`, `KO`), 꾸미기 id | `Equip...` Attribute를 바꾼다 (꾸미기 표에 있는 id만) |
+
+콘솔 줄 (MatchService가 `PostSimulation`에서 `ParrySeq`, `ParryMissSeq` 변화를 보고 찍는다):
+
+```
+[DD] M1 parry ok: slot 1 speed 104
+[DD] M1 parry miss: slot 2
+[DD] M1 sudden death
+```
+
+결과 알림(11절의 `onRoundEnded`, `onMatchEnded`)도 M2에서 B가 만든다.
+
+### 13.5 클라이언트
+
+- 카메라: 3인칭 어깨 너머. 기본 카메라(Custom)를 그대로 쓰고 그 위에 어깨 쪽으로 옮긴다 (캐릭터나 Humanoid의 속성은 쓰지 않는다). 매치에서는 PC의 마우스를 가운데에 잠그고 화면 가운데에 조준점을 둔다. 라운드가 시작될 때 카메라가 `FaceN` 쪽을 보게 돌린다. 로비와 결과 화면에서는 잠금을 푼다.
+- 조준: 화면 가운데 광선이 `DiscY` 수평면과 만나는 지점을 향해 내 루트에서 뻗는 수평 방향. 교점이 없거나 너무 가까우면 카메라가 보는 수평 방향. PC, 터치, 게임패드 모두 같다.
+- 조준 미리보기: 원반을 들고 있을 때 첫 벽까지의 선과 튕긴 뒤의 짧은 선(8스터드)을 바닥 가까이에 그린다. 내 눈에만 보인다.
+- 터치: 오른쪽 아래에 버튼 넷 이하. 받아치기가 가장 크고(너비의 10.5%), 던지기와 대시는 9%. 던지기는 뗄 때 나간다 (`TouchThrowAction`). 카메라 돌리기는 기본 터치 조작 그대로다. 버튼에 재사용 대기를 표시한다. 폰 조준 보정은 M3 뒤로 미룬다.
+- HUD (임시, 자리는 지킨다): PC는 아래 중앙에 원반 있음/나가 있음, 받아치기, 대시 상태 (너비 18%, 높이 12% 이내). 터치에서는 버튼이 대신한다. 서든데스가 되면 남은 시간 자리에 "서든데스".
+- 외형: 원반 몸통과 무늬는 `EquipDisc`, 궤적 모양은 `EquipTrail`, KO 이펙트는 **맞힌 사람**의 `EquipKO` (`KOBySlot`으로 찾는다). 원반의 바깥 테두리 발광과 궤적 색은 팀 색(`Config.TeamColorMine`, `TeamColorEnemy`)이다. 내 쪽으로 오는 상대 원반은 원반, 궤적, 내 캐릭터 외곽선이 `Config.ThreatColor`가 된다 ("지금 직선 경로가 다음 벽에 닿기 전에 나를 `HitRadius`의 1.5배 안으로 지나가는가"로 판정). 받아치거나 지나가면 바로 풀린다.
+- 이펙트: 튕김 반짝임, 받아치기 섬광 0.2초와 얇은 고리, 받아칠수록 궤적이 굵고 밝아지는 단계, KO는 온몸 단색 섬광 0.2초 뒤 터짐. 날것의 상자 파트는 쓰지 않는다. 이펙트는 `Workspace.ClientFx`에 둔다.
+- 소리: Audio API. 던지기, 튕김, 받아치기, KO, 카운트다운. 쓴 에셋 ID를 보고에 적는다.
+
+### 13.6 M2 경로 담당
+
+| 파트 | 경로 |
+|---|---|
+| A | `ReplicatedStorage.Simulation.*`, `ServerStorage.Tests.*` |
+| B | `ServerScriptService.Server.*`, `ServerStorage.Templates.*`, `Workspace.Lobby` |
+| C1 | `Client.Main`, `Client.Controllers.Input`, `Client.Controllers.Camera`, `Client.Controllers.Arena`, `Client.UI.Hud`, `Client.UI.TouchButtons` |
+| C2 | `Client.Controllers.DiscView`, `Client.Controllers.Effects`, `Client.Controllers.Audio` |
+| 리드 | `ReplicatedStorage.Shared.*` |
+
+`Client.Main`은 C1이 고친다. C2의 컨트롤러 이름(`Effects`, `Audio`)을 C1이 시작 목록에 넣는다. 모듈이 없으면 건너뛰게 짠다.
