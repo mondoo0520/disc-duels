@@ -1,11 +1,12 @@
 --!strict
--- Temporary HUD: score strip, PC ability strip, crosshair, countdown and result text.
--- The UI kit replaces it in M3. Colors and sizes live in the Kit child module.
+-- Fight HUD: score strip, notice line, countdown, round result, PC ability row, crosshair and ally marker.
+-- Practice uses the same strip with a leave button. The match result screen is UI.MatchResult.
 -- No shop buttons or purchase prompts here: nothing is sold on the fight screen.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -13,296 +14,603 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config")) :: any
 local Cosmetics = (require :: any)(Shared:WaitForChild("Defs"):WaitForChild("Cosmetics"))
 local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
-local Kit = require(script:WaitForChild("Kit")) :: any
-local Arena = require(script.Parent.Parent.Controllers.Arena)
+local Kit = require(script.Parent:WaitForChild("Kit")) :: any
+local MatchResult = require(script.Parent:WaitForChild("MatchResult")) :: any
+local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 
-local MATCH_RESULT_TIME = 3 -- stays up even if the match folder is already gone
+local COLOR = Kit.COLOR
+local TEXT = Kit.TEXT
+local NOTICE_TIME = 2
+local SCORE_DELAY = 0.5 -- the strip changes this long after the result word appears
+local POLL = 0.1 -- faces, KO marks and the ally marker
+local LEAVE_KEY = Enum.KeyCode.X -- the mouse is locked in practice, so the button also has a key
+local LEAVE_PAD = Enum.KeyCode.DPadDown
+local SUDDEN_NOTE = "원반이 더 빨라지고 더 많이 튕긴다"
 
-type Refs = {
-	strip: Frame,
-	mine: TextLabel,
-	timer: TextLabel,
-	theirs: TextLabel,
-	countdown: TextLabel,
-	result: TextLabel,
-	koLine: TextLabel,
-	crosshair: Frame,
-	status: Frame,
-	abilities: { any },
+-- What is on screen. Reused every frame; `draw` writes only what changed.
+export type View = {
+	strip: boolean,
+	practice: boolean,
+	mine: number,
+	theirs: number,
+	timer: string,
+	sudden: boolean,
+	notice: string,
+	countdown: string,
+	word: string,
+	wordColor: Color3,
+	ko: any, -- cosmetics entry of the KO effect line
+	status: boolean,
+	crosshair: boolean,
 }
 
-local connection: RBXScriptConnection? = nil
-local currentMatch: Folder? = nil
+local Hud = {}
 
--- Per-round and per-match display state
+function Hud.newView(): View
+	return {
+		strip = false,
+		practice = false,
+		mine = 0,
+		theirs = 0,
+		timer = "",
+		sudden = false,
+		notice = "",
+		countdown = "",
+		word = "",
+		wordColor = COLOR.Text,
+		ko = nil,
+		status = false,
+		crosshair = false,
+	}
+end
+
+-- ---------------------------------------------------------------- building
+
+local function buildSide(strip: Frame, name: string, right: boolean, color: Color3)
+	local side = Kit.group(strip, name)
+	Kit.pad(side, 10)
+	Kit.list(side, "X", 8, {
+		HorizontalAlignment = if right then Enum.HorizontalAlignment.Right else Enum.HorizontalAlignment.Left,
+	})
+	local faces = {}
+	for i = 1, 2 do
+		local face = Kit.newFace(side, 50)
+		-- The first one (me) is on the outside.
+		face.frame.LayoutOrder = if right then 10 - i else i
+		face.set(0, color)
+		faces[i] = face
+	end
+	local score = Kit.label(side, "Score", 48, {
+		TextColor3 = color,
+		LayoutOrder = 5,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromScale(0, 1),
+	})
+	return { side = side, faces = faces, score = score }
+end
+
+local function buildStrip(gui: Instance)
+	local strip = Kit.panel(gui, "Score", { Visible = false })
+	Kit.place(strip, {
+		pc = { 0.5, 0, 0, 11, 365, 81 },
+		tablet = { 0.5, 0, 0, 9, 270, 54 },
+		phone = { 0.5, 0, 0, 4, 220, 40 },
+	})
+	local alarm = Kit.stroke(strip, COLOR.Sudden, 2)
+	alarm.Enabled = false
+	local mine = buildSide(strip, "Mine", false, COLOR.Mine)
+	local theirs = buildSide(strip, "Theirs", true, COLOR.Enemy)
+	local timer = Kit.label(strip, "Timer", 40)
+	return { frame = strip, alarm = alarm, mine = mine, theirs = theirs, timer = timer }
+end
+
+-- "KO effect: name" chip under the round result word.
+local function buildKoLine(gui: Instance)
+	local chip = Kit.panel(gui, "KoEffect", {
+		Visible = false,
+		AutomaticSize = Enum.AutomaticSize.X,
+		AnchorPoint = Vector2.new(0.5, 0),
+	})
+	Kit.pad(chip, 18)
+	Kit.list(chip, "X", 10)
+	local dot = Kit.make("Frame", chip, { Name = "Rarity", Size = UDim2.fromOffset(14, 14), LayoutOrder = 1 })
+	Kit.round(dot, UDim.new(0.5, 0))
+	local label = Kit.label(chip, "Label", TEXT.Strong, {
+		LayoutOrder = 2,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromScale(0, 1),
+	})
+	Kit.onLayout(chip, function(class)
+		chip.Position = UDim2.fromScale(0.5, if class == "phone" then 0.507 else 0.457)
+		chip.Size = UDim2.fromOffset(0, 52)
+	end)
+	return { frame = chip, dot = dot, label = label }
+end
+
+function Hud.build(parent: Instance)
+	local gui = Kit.newScreen("Hud", 10)
+	local strip = buildStrip(gui)
+
+	local notice = Kit.label(gui, "Notice", TEXT.Body, { Visible = false })
+	Kit.edge(notice)
+	Kit.place(notice, {
+		pc = { 0.5, 0, 0, 104, 600, 44 },
+		tablet = { 0.5, 0, 0, 70, 440, 32 },
+		phone = { 0.5, 0, 0, 47, 300, 26 },
+	})
+
+	local countdown = Kit.label(gui, "Countdown", 120, { Visible = false })
+	Kit.edge(countdown)
+	Kit.place(countdown, { pc = { 0.5, 0.5, 0, 0, 230, 130 }, phone = { 0.5, 0.5, 0, 0, 120, 60 } })
+	Kit.onLayout(countdown, function(class)
+		countdown.TextSize = Kit.textSize(if class == "phone" then 60 else 90)
+	end)
+	local word = Kit.label(gui, "Result", 76, { Visible = false })
+	Kit.edge(word)
+	Kit.place(word, {
+		pc = { 0.5, 0.4065, 0, 0, 480, 98 },
+		tablet = { 0.5, 0.4065, 0, 0, 369, 75 },
+		phone = { 0.5, 0.417, 0, 0, 300, 60 },
+	})
+	local koLine = buildKoLine(gui)
+
+	-- Keyboard and gamepad only. The touch buttons show the same on a phone.
+	local status = Kit.group(gui, "Status", { Visible = false })
+	Kit.place(status, {
+		pc = { 0.5, 1, 0, -16, 315, 97 },
+		tablet = { 0.5, 1, 0, -12, 240, 74 },
+		phone = { 0.5, 1, 0, -8, 202, 62 },
+	})
+	local abilities = {}
+	for i, kind in Kit.KINDS do
+		local cell = Kit.newAbility(kind, status, UDim.new(0.18, 0))
+		cell.frame.AnchorPoint = Vector2.new((i - 1) / 2, 0)
+		cell.frame.Position = UDim2.fromScale((i - 1) / 2, 0)
+		cell.frame.Size = UDim2.fromScale(1, 1)
+		cell.frame.SizeConstraint = Enum.SizeConstraint.RelativeYY
+		abilities[i] = cell
+	end
+
+	local leave = Kit.newButton(gui, "Leave", "나가기", "Second")
+	leave.button.Visible = false
+	leave.button.Selectable = false -- the pad has its own key, A must stay the jump button
+	Kit.place(leave.button, {
+		pc = { 0.5, 0, 195, 23, 170, 56, 0, 0 },
+		tablet = { 0.5, 0, 145, 14, 120, 44, 0, 0 },
+		phone = { 0.5, 0, 118, 2, 100, 44, 0, 0 },
+	})
+	Kit.onLayout(leave.button, function()
+		leave.button.Size = UDim2.fromOffset(leave.button.Size.X.Offset, Kit.touch(56))
+	end)
+
+	-- The aim ray leaves the true center of the viewport, so this one ignores every inset.
+	local center = Kit.newScreen("Crosshair", 9, Enum.ScreenInsets.None)
+	local dim = Kit.dim(center, 0.62)
+	dim.Visible = false
+	local crosshair = Kit.newCrosshair(center)
+
+	-- Ally marker over the head in 2v2.
+	local ally = Instance.new("BillboardGui")
+	ally.Name = "AllyMarker"
+	ally.ResetOnSpawn = false
+	ally.AlwaysOnTop = true
+	ally.Size = UDim2.fromOffset(26, 18)
+	ally.StudsOffsetWorldSpace = Vector3.new(0, 3.8, 0)
+	ally.Enabled = false
+	Kit.tint(Kit.icon(ally, "Down", { Size = UDim2.fromScale(1, 1) }), COLOR.Mine)
+
+	center.Parent = parent
+	gui.Parent = parent
+	ally.Parent = parent
+
+	local refs = {
+		gui = gui,
+		center = center,
+		strip = strip,
+		notice = notice,
+		countdown = countdown,
+		word = word,
+		koLine = koLine,
+		dim = dim,
+		crosshair = crosshair,
+		status = status,
+		abilities = abilities,
+		leave = leave,
+		ally = ally,
+		shown = {} :: { [string]: any },
+	}
+	Hud.setSize(refs, 1)
+	return refs
+end
+
+-- One or two faces per side.
+function Hud.setSize(refs: any, perSide: number)
+	for _, side in { refs.strip.mine, refs.strip.theirs } do
+		for i, face in side.faces do
+			local size = if perSide > 1 then 36 else 50
+			face.frame.Size = UDim2.fromOffset(size, size)
+			face.frame.Visible = i <= perSide
+		end
+	end
+end
+
+-- ---------------------------------------------------------------- drawing
+
+local function isNew(shown: { [string]: any }, key: string, value: any): boolean
+	if shown[key] == value then
+		return false
+	end
+	shown[key] = value
+	return true
+end
+
+function Hud.draw(refs: any, view: View)
+	local shown = refs.shown
+	local strip = refs.strip
+	if isNew(shown, "strip", view.strip) then
+		strip.frame.Visible = view.strip
+	end
+	if isNew(shown, "practice", view.practice) then
+		strip.mine.side.Visible = not view.practice
+		strip.theirs.side.Visible = not view.practice
+		refs.leave.button.Visible = view.practice
+	end
+	if isNew(shown, "mine", view.mine) then
+		strip.mine.score.Text = tostring(view.mine)
+	end
+	if isNew(shown, "theirs", view.theirs) then
+		strip.theirs.score.Text = tostring(view.theirs)
+	end
+	if isNew(shown, "timer", view.timer) then
+		strip.timer.Text = view.timer
+	end
+	local timerSize = if view.sudden then 22 elseif view.practice then TEXT.Strong else 40
+	if isNew(shown, "timerSize", timerSize) then
+		strip.timer.TextSize = Kit.textSize(timerSize)
+	end
+	if isNew(shown, "sudden", view.sudden) then
+		strip.timer.TextColor3 = if view.sudden then COLOR.Sudden else COLOR.Text
+		strip.alarm.Enabled = view.sudden
+	end
+	if isNew(shown, "notice", view.notice) then
+		refs.notice.Text = view.notice
+		refs.notice.Visible = view.notice ~= ""
+	end
+	if isNew(shown, "countdown", view.countdown) then
+		refs.countdown.Text = view.countdown
+		refs.countdown.Visible = view.countdown ~= ""
+		if view.countdown ~= "" then
+			Kit.popIn(refs.countdown)
+		end
+	end
+	if isNew(shown, "word", view.word) then
+		refs.word.Text = view.word
+		refs.word.TextColor3 = view.wordColor
+		refs.word.Visible = view.word ~= ""
+		refs.dim.Visible = view.word ~= ""
+		if view.word ~= "" then
+			Kit.popIn(refs.word)
+		end
+	end
+	local ko = if view.word ~= "" then view.ko else nil
+	if isNew(shown, "ko", ko) then
+		refs.koLine.frame.Visible = ko ~= nil
+		if ko then
+			refs.koLine.label.Text = "KO 이펙트: " .. ko.name
+			refs.koLine.dot.BackgroundColor3 = (Kit.RARITY[ko.rarity] or Kit.RARITY.Default).color
+		end
+	end
+	if isNew(shown, "status", view.status) then
+		refs.status.Visible = view.status
+	end
+	if isNew(shown, "crosshair", view.crosshair) then
+		refs.crosshair.Visible = view.crosshair
+	end
+end
+
+-- ---------------------------------------------------------------- match state
+
+local started = false
+local view = Hud.newView()
+local currentMatch: Folder? = nil
 local roundId: number? = nil
 local startMine, startTheirs = 0, 0 -- score when the round began
 local endedRound: number? = nil
 local endedAt = 0
-local winnerShown = false
-local koText = "" -- "KO effect" line of the round that just ended
-local matchText, matchColor, matchUntil = "", Kit.PLAIN_COLOR, 0
-
-local Hud = {}
-
-local function build(): Refs
-	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
-
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "Hud"
-	gui.ResetOnSpawn = false
-	gui.DisplayOrder = 10
-	-- Level with the top bar: its buttons sit in the corner and the strip is centered.
-	gui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
-
-	local strip = Instance.new("Frame")
-	strip.Name = "Score"
-	strip.AnchorPoint = Vector2.new(0.5, 0)
-	strip.Position = UDim2.fromScale(0.5, 0.01)
-	strip.Size = Kit.SCORE_SIZE
-	strip.BackgroundColor3 = Kit.PANEL_COLOR
-	strip.BackgroundTransparency = Kit.PANEL_TRANSPARENCY
-	strip.BorderSizePixel = 0
-	strip.Visible = false
-	Kit.round(strip, UDim.new(0.25, 0))
-
-	local mine = Kit.newLabel("MyScore", strip, 60)
-	mine.Position = UDim2.fromScale(0.03, 0.06)
-	mine.Size = UDim2.fromScale(0.22, 0.88)
-	mine.TextColor3 = Config.TeamColorMine
-	local timer = Kit.newLabel("Timer", strip, 44)
-	timer.Position = UDim2.fromScale(0.26, 0.14)
-	timer.Size = UDim2.fromScale(0.48, 0.72)
-	local theirs = Kit.newLabel("EnemyScore", strip, 60)
-	theirs.Position = UDim2.fromScale(0.75, 0.06)
-	theirs.Size = UDim2.fromScale(0.22, 0.88)
-	theirs.TextColor3 = Config.TeamColorEnemy
-	strip.Parent = gui
-
-	local countdown = Kit.newLabel("Countdown", gui, 120)
-	countdown.AnchorPoint = Vector2.new(0.5, 0.5)
-	countdown.Position = UDim2.fromScale(0.5, 0.5)
-	countdown.Size = UDim2.fromScale(0.12, 0.1)
-	countdown.Visible = false
-	Kit.outline(countdown)
-
-	local result = Kit.newLabel("Result", gui, 80)
-	result.AnchorPoint = Vector2.new(0.5, 0.5)
-	result.Position = UDim2.fromScale(0.5, 0.41)
-	result.Size = UDim2.fromScale(0.25, 0.07)
-	result.Visible = false
-	Kit.outline(result)
-
-	local koLine = Kit.newLabel("KoEffect", gui, 30)
-	koLine.AnchorPoint = Vector2.new(0.5, 0)
-	koLine.Position = UDim2.fromScale(0.5, 0.455)
-	koLine.Size = UDim2.fromScale(0.3, 0.04)
-	koLine.Visible = false
-	Kit.outline(koLine)
-
-	-- Bottom center, keyboard and gamepad only. The touch buttons show the same on a phone.
-	local status = Instance.new("Frame")
-	status.Name = "Status"
-	status.AnchorPoint = Vector2.new(0.5, 1)
-	status.Position = UDim2.fromScale(0.5, 0.985)
-	status.Size = Kit.STATUS_SIZE
-	status.BackgroundTransparency = 1
-	status.Visible = false
-	local ratio = Instance.new("UIAspectRatioConstraint")
-	ratio.AspectRatio = Kit.STATUS_RATIO
-	ratio.Parent = status
-	local abilities = {}
-	for i, kind in Kit.KINDS do
-		local view = Kit.newAbility(kind, status, UDim.new(0.18, 0))
-		view.frame.AnchorPoint = Vector2.new((i - 1) / 2, 0)
-		view.frame.Position = UDim2.fromScale((i - 1) / 2, 0)
-		view.frame.Size = UDim2.fromScale(1, 1)
-		view.frame.SizeConstraint = Enum.SizeConstraint.RelativeYY
-		abilities[i] = view
-	end
-	status.Parent = gui
-
-	-- The aim ray leaves the true center of the viewport, so this one ignores every inset.
-	local center = Instance.new("ScreenGui")
-	center.Name = "Crosshair"
-	center.ResetOnSpawn = false
-	center.DisplayOrder = 9
-	center.ScreenInsets = Enum.ScreenInsets.None
-	local crosshair = Kit.newCrosshair(center)
-	center.Parent = playerGui
-
-	gui.Parent = playerGui
-	return {
-		strip = strip,
-		mine = mine,
-		timer = timer,
-		theirs = theirs,
-		countdown = countdown,
-		result = result,
-		koLine = koLine,
-		crosshair = crosshair,
-		status = status,
-		abilities = abilities,
-	}
-end
+local koItem: any = nil
+local wasSudden = false
+local noticeUntil = 0
+local nextPoll = 0
+local listHidden = false
 
 local function numberAttribute(inst: Instance, name: string): number
 	local value = inst:GetAttribute(name)
 	return if type(value) == "number" then value else 0
 end
 
-local function setText(label: TextLabel, text: string, color: Color3?)
-	if color then
-		label.TextColor3 = color
-	end
-	label.Text = text
-	label.Visible = text ~= ""
+local function setNotice(text: string)
+	view.notice = text
+	noticeUntil = os.clock() + NOTICE_TIME
 end
 
-local function roundResult(mine: number, theirs: number): (string, Color3)
-	if mine > startMine then
-		return "라운드 승리", Kit.WIN_COLOR
-	elseif theirs > startTheirs then
-		return "라운드 패배", Kit.LOSE_COLOR
-	end
-	return "무승부", Kit.PLAIN_COLOR
+-- The round result word is up: the fight controls are hidden.
+function Hud.isResultShown(): boolean
+	return view.word ~= ""
 end
 
--- "KO effect: <name>" of whoever landed the KO on `losingTeam`. Empty when nobody there was knocked out
--- (forfeit). A forced KO has no attacker and shows the default effect.
-function Hud.koLine(match: Folder, losingTeam: number): string
-	for slot = 1, MatchState.MAX_SLOTS do
-		local id = MatchState.idOf(match, slot)
-		local root: BasePart? = if id ~= 0 and MatchState.teamOf(match, slot) == losingTeam
-			then MatchState.getRoot(id)
-			else nil
-		if root and root:GetAttribute("KO") == true then
-			local bySlot = numberAttribute(root, "KOBySlot")
-			local attacker = if bySlot >= 1 and bySlot <= MatchState.MAX_SLOTS then MatchState.idOf(match, bySlot) else 0
-			local owner: Instance? = nil
-			if attacker ~= 0 then
-				owner = MatchState.getPlayer(attacker)
-				if not owner then
-					local attackerRoot: BasePart? = MatchState.getRoot(attacker)
-					owner = attackerRoot and attackerRoot.Parent
-				end
-			end
-			return "KO 이펙트: " .. Cosmetics.get("KO", owner and owner:GetAttribute("EquipKO")).name
+-- KO effect of whoever knocked out `slot`, or nil when that slot was not knocked out.
+-- A forced KO has no attacker and shows the default effect.
+local function koOf(match: Folder, slot: number): any
+	local id = MatchState.idOf(match, slot)
+	local root: BasePart? = if id ~= 0 then MatchState.getRoot(id) else nil
+	if not root or root:GetAttribute("KO") ~= true then
+		return nil
+	end
+	local bySlot = numberAttribute(root, "KOBySlot")
+	local attacker = if bySlot >= 1 and bySlot <= MatchState.MAX_SLOTS then MatchState.idOf(match, bySlot) else 0
+	local owner: Instance? = nil
+	if attacker ~= 0 then
+		owner = MatchState.getPlayer(attacker)
+		if not owner then
+			local attackerRoot: BasePart? = MatchState.getRoot(attacker)
+			owner = attackerRoot and attackerRoot.Parent
 		end
 	end
-	return ""
+	return Cosmetics.get("KO", owner and owner:GetAttribute("EquipKO"))
 end
 
-local function update(refs: Refs)
+-- KO effect that ended the round for `losingTeam`: mine if I was hit, else a teammate's.
+function Hud.koEffect(match: Folder, losingTeam: number, mySlot: number): any
+	if MatchState.teamOf(match, mySlot) == losingTeam then
+		local item = koOf(match, mySlot)
+		if item then
+			return item
+		end
+	end
+	for slot = 1, MatchState.MAX_SLOTS do
+		if MatchState.teamOf(match, slot) == losingTeam then
+			local item = koOf(match, slot)
+			if item then
+				return item
+			end
+		end
+	end
+	return nil
+end
+
+local function drawFace(match: Folder, face: any, slot: number, color: Color3): BasePart?
+	local id = MatchState.idOf(match, slot)
+	local root: BasePart? = MatchState.getRoot(id)
+	face.set(id, color)
+	face.setOut(root ~= nil and root:GetAttribute("KO") == true)
+	return root
+end
+
+local function pollPeople(refs: any, match: Folder, mySlot: number, myTeam: number)
+	drawFace(match, refs.strip.mine.faces[1], mySlot, COLOR.Mine)
+	local mine, theirs = 1, 0
+	local allyRoot: BasePart? = nil
+	for slot = 1, MatchState.MAX_SLOTS do
+		local team = MatchState.teamOf(match, slot)
+		if slot ~= mySlot and MatchState.idOf(match, slot) ~= 0 and (team == 1 or team == 2) then
+			if team == myTeam and mine < 2 then
+				mine += 1
+				allyRoot = drawFace(match, refs.strip.mine.faces[mine], slot, COLOR.Mine)
+			elseif team ~= myTeam and theirs < 2 then
+				theirs += 1
+				drawFace(match, refs.strip.theirs.faces[theirs], slot, COLOR.Enemy)
+			end
+		end
+	end
+	local perSide = if match:GetAttribute("Mode") == "2v2" then 2 else math.max(mine, theirs)
+	if refs.shown.perSide ~= perSide then
+		refs.shown.perSide = perSide
+		Hud.setSize(refs, perSide)
+	end
+	refs.ally.Adornee = allyRoot
+	refs.ally.Enabled = allyRoot ~= nil
+		and allyRoot:GetAttribute("KO") ~= true
+		and match:GetAttribute("Phase") ~= "Result"
+end
+
+-- The default player list would sit over the arena.
+local function hidePlayerList(on: boolean)
+	if listHidden == on then
+		return
+	end
+	local ok = pcall(StarterGui.SetCoreGuiEnabled, StarterGui, Enum.CoreGuiType.PlayerList, not on)
+	if ok then
+		listHidden = on
+	end
+end
+
+local function readRound(match: Folder, id: number, mine: number, theirs: number)
+	local serverNow = Workspace:GetServerTimeNow()
+	local untilLive = numberAttribute(match, "LiveAtClock") - serverNow
+	if id ~= roundId then
+		roundId = id
+		startMine, startTheirs = mine, theirs
+		koItem = nil
+		wasSudden = false
+		if view.practice then
+			view.notice = ""
+		elseif mine == Config.WinScore - 1 or theirs == Config.WinScore - 1 then
+			setNotice("매치 포인트")
+		elseif mine + theirs == 0 and untilLive > 0 then
+			local arena = Arena.model(match)
+			local name = arena and arena:GetAttribute("DisplayName")
+			if type(name) == "string" then
+				setNotice(name)
+			end
+		end
+	end
+	if untilLive > 0 then
+		startMine, startTheirs = mine, theirs
+		if untilLive <= Config.Countdown then
+			view.countdown = tostring(math.ceil(untilLive))
+		end
+	end
+	-- The new score may arrive before the phase does. It is shown with the round result.
+	view.mine, view.theirs = startMine, startTheirs
+
+	if not view.practice then
+		local untilSudden = numberAttribute(match, "SuddenAtClock") - serverNow
+		view.sudden = untilSudden <= 0
+		view.timer = if view.sudden
+			then "서든데스"
+			else tostring(math.ceil(math.min(untilSudden, Config.SuddenDeathAfter)))
+		if view.sudden and not wasSudden then
+			setNotice(SUDDEN_NOTE)
+		end
+		wasSudden = view.sudden
+	end
+	local root = Arena.localRoot()
+	view.crosshair = untilLive <= 0 and root ~= nil and root:GetAttribute("KO") ~= true
+end
+
+local function readRoundEnd(match: Folder, slot: number, myTeam: number, mine: number, theirs: number)
 	local now = os.clock()
+	local id = numberAttribute(match, "RoundId")
+	if not endedRound then
+		endedRound = id
+		endedAt = now
+	end
+	if endedRound ~= id then
+		return -- the new round is already announced, only the phase is late
+	end
+	local won, lost = mine > startMine, theirs > startTheirs
+	if not koItem and won ~= lost then
+		koItem = Hud.koEffect(match, if won then 3 - myTeam else myTeam, slot)
+	end
+	local elapsed = now - endedAt - Config.KoLinger
+	if elapsed >= 0 then
+		view.word = if won then "라운드 승리" elseif lost then "라운드 패배" else "무승부"
+		view.wordColor = if won then COLOR.Win elseif lost then COLOR.Lose else COLOR.Text
+		view.ko = koItem
+	end
+	if elapsed >= SCORE_DELAY then
+		view.mine, view.theirs = mine, theirs
+	end
+end
+
+local function update(refs: any)
 	local match, slot = Arena.current()
 	if match ~= currentMatch then
 		currentMatch = match
 		roundId = nil
 		endedRound = nil
-		winnerShown = false
-		if match then
-			matchUntil = 0
-		end
+		noticeUntil = 0
+		nextPoll = 0
+		refs.ally.Enabled = false
+	end
+	hidePlayerList(match ~= nil)
+
+	local now = os.clock()
+	local myTeam = if match and slot then MatchState.teamOf(match, slot) else 0
+	local phase = match and match:GetAttribute("Phase")
+	view.strip = (myTeam == 1 or myTeam == 2) and (phase == "Loading" or phase == "Round" or phase == "RoundEnd")
+	view.countdown, view.word = "", ""
+	view.ko = nil
+	view.crosshair = false
+	if now >= noticeUntil or not view.strip then
+		view.notice = ""
 	end
 
-	local countdownText = ""
-	local resultText, resultColor = "", Kit.PLAIN_COLOR
-	local showCrosshair = false
-	local myTeam = if match and slot then MatchState.teamOf(match, slot) else 0
-	refs.strip.Visible = myTeam == 1 or myTeam == 2
-
-	if match and refs.strip.Visible then
-		local enemyTeam = 3 - myTeam
+	if match and slot and view.strip then
+		view.practice = match:GetAttribute("Mode") == "Practice"
 		local mine = numberAttribute(match, "Score" .. myTeam)
-		local theirs = numberAttribute(match, "Score" .. enemyTeam)
-		local phase = match:GetAttribute("Phase")
-		local id = numberAttribute(match, "RoundId")
-		if id ~= roundId then
-			roundId = id
-			startMine, startTheirs = mine, theirs
-			koText = ""
-		end
-
-		refs.mine.Text = tostring(mine)
-		refs.theirs.Text = tostring(theirs)
-
+		local theirs = numberAttribute(match, "Score" .. (3 - myTeam))
 		if phase == "Round" then
 			endedRound = nil
-			local serverNow = Workspace:GetServerTimeNow()
-			local untilLive = numberAttribute(match, "LiveAtClock") - serverNow
-			local untilSudden = numberAttribute(match, "SuddenAtClock") - serverNow
-			local sudden = untilSudden <= 0
-			refs.timer.Text = if sudden
-				then "서든데스"
-				else tostring(math.ceil(math.min(untilSudden, Config.SuddenDeathAfter)))
-			refs.timer.TextColor3 = if sudden then Kit.SUDDEN_COLOR else Kit.PLAIN_COLOR
-			if untilLive > 0 and untilLive <= Config.Countdown then
-				countdownText = tostring(math.ceil(untilLive))
-			end
-			local root = Arena.localRoot()
-			showCrosshair = untilLive <= 0 and root ~= nil and root:GetAttribute("KO") ~= true
+			readRound(match, numberAttribute(match, "RoundId"), mine, theirs)
 		elseif phase == "RoundEnd" then
-			if not endedRound then
-				endedRound = id
-				endedAt = now
-			end
-			-- Kept until the next round, so it survives the winner's root or the match folder going away.
-			if endedRound == id and koText == "" and mine ~= startMine then
-				koText = Hud.koLine(match, enemyTeam)
-			elseif endedRound == id and koText == "" and theirs ~= startTheirs then
-				koText = Hud.koLine(match, myTeam)
-			end
-			-- A new RoundId may arrive before the phase changes; hide the text then.
-			if endedRound == id and now - endedAt >= Config.KoLinger then
-				if (mine >= Config.WinScore or theirs >= Config.WinScore) and not winnerShown then
-					-- The match folder is removed soon after Winner is written, so decide from the score.
-					winnerShown = true
-					matchText = if mine >= Config.WinScore then "승리" else "패배"
-					matchColor = if mine >= Config.WinScore then Kit.WIN_COLOR else Kit.LOSE_COLOR
-					matchUntil = now + MATCH_RESULT_TIME
-				elseif not winnerShown then
-					resultText, resultColor = roundResult(mine, theirs)
-				end
-			end
-		elseif phase == "Loading" then
-			refs.timer.Text = tostring(Config.SuddenDeathAfter)
-			refs.timer.TextColor3 = Kit.PLAIN_COLOR
+			readRoundEnd(match, slot, myTeam, mine, theirs)
+		else
+			view.mine, view.theirs = mine, theirs
+			view.timer = tostring(Config.SuddenDeathAfter)
 		end
-
-		local winner = numberAttribute(match, "Winner")
-		if winner ~= 0 and not winnerShown then
-			winnerShown = true
-			matchText = if winner == myTeam then "승리" else "패배"
-			matchColor = if winner == myTeam then Kit.WIN_COLOR else Kit.LOSE_COLOR
-			matchUntil = now + MATCH_RESULT_TIME
+		if view.practice then
+			view.timer = "연습장"
+			view.sudden = false
+		end
+	else
+		view.practice = false
+		view.sudden = false
+		if phase == "Result" then
+			roundId = nil -- a rematch starts over in the same folder
+			endedRound = nil
 		end
 	end
-
-	if now < matchUntil then
-		resultText, resultColor = matchText, matchColor
+	if match and slot and view.strip and now >= nextPoll then
+		nextPoll = now + POLL
+		pollPeople(refs, match, slot, myTeam)
+	elseif not view.strip then
+		refs.ally.Enabled = false
 	end
-	setText(refs.countdown, countdownText)
-	setText(refs.result, resultText, resultColor)
-	setText(refs.koLine, if resultText ~= "" then koText else "")
-	refs.crosshair.Visible = showCrosshair
 
 	local input = UserInputService.PreferredInput
-	refs.status.Visible = input ~= Enum.PreferredInput.Touch and Arena.isFighting(match)
-	if refs.status.Visible then
-		for _, view in refs.abilities do
-			Kit.showCooldown(view)
-			Kit.showKey(view, input)
+	view.status = view.strip
+		and view.word == ""
+		and input ~= Enum.PreferredInput.Touch
+		and Arena.isFighting(match)
+	Hud.draw(refs, view)
+	if view.status then
+		for _, cell in refs.abilities do
+			Kit.showCooldown(cell)
+			Kit.showKey(cell, input)
 		end
 	end
 end
 
+-- Practice: the leave button also works with a key, because the mouse is locked to the crosshair.
+local function setUpLeave(refs: any)
+	local function leave()
+		if view.practice then
+			MatchResult.request("Leave")
+		end
+	end
+	refs.leave.onPress(leave)
+
+	local context = Instance.new("InputContext")
+	context.Name = "PracticeContext"
+	context.Enabled = false
+	local action = Instance.new("InputAction")
+	action.Name = "LeaveAction"
+	action.Type = Enum.InputActionType.Bool
+	for _, key in { LEAVE_KEY, LEAVE_PAD } do
+		local binding = Instance.new("InputBinding")
+		binding.Name = key.Name
+		binding.KeyCode = key
+		binding.Parent = action
+	end
+	action.Parent = context
+	action.Pressed:Connect(leave)
+	context.Parent = refs.gui
+	refs.leave.button:GetPropertyChangedSignal("Visible"):Connect(function()
+		context.Enabled = refs.leave.button.Visible
+	end)
+
+	local function label()
+		local input = UserInputService.PreferredInput
+		refs.leave.set(
+			if input == Enum.PreferredInput.Touch
+				then "나가기"
+				elseif input == Enum.PreferredInput.Gamepad then "나가기 (↓)"
+				else "나가기 (" .. LEAVE_KEY.Name .. ")"
+		)
+	end
+	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(label)
+	label()
+end
+
 function Hud.start()
-	if connection then
+	if started then
 		return
 	end
-	local refs = build()
-	connection = RunService.RenderStepped:Connect(function()
+	started = true
+	local refs = Hud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
+	setUpLeave(refs)
+	RunService.RenderStepped:Connect(function()
 		update(refs)
 	end)
 end

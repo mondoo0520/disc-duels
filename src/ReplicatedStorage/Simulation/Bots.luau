@@ -47,7 +47,7 @@ function Bots.Simulate(_deltaTime: number)
 	for _, match in MatchState.getMatches() do
 		for slot = 1, MatchState.MAX_SLOTS do
 			local id = MatchState.idOf(match, slot)
-			if id >= 0 or MatchState.getPlayer(id) then
+			if not MatchState.isBot(id) then
 				continue -- people are handled in SimulatePlayer
 			end
 			local root = MatchState.getRoot(id)

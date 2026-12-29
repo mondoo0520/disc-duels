@@ -1,5 +1,5 @@
 --!strict
--- Studio-only test hook: ServerStorage.DD_Debug:Invoke(op, a, b, c).
+-- Studio-only test hook: ServerStorage.DD_Debug:Invoke(op, ...), up to five arguments.
 -- Failed calls return false (or nil for StartBotMatch) and a reason.
 
 local Players = game:GetService("Players")
@@ -7,14 +7,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 
+local DuelPadService = require(script.Parent.DuelPadService)
 local EquipService = require(script.Parent.EquipService)
+local MatchRules = require(script.Parent.MatchRules)
 local MatchService = require(script.Parent.MatchService)
 
 local SLOT_COUNT = 4
 
 local DebugService = {}
 
-type Op = (a: any, b: any, c: any) -> (any, string?)
+type Op = (a: any, b: any, c: any, d: any, e: any) -> (any, string?)
 
 local function flatten(dir: Vector3): Vector3?
 	local flat = Vector3.new(dir.X, 0, dir.Z)
@@ -86,12 +88,30 @@ function DebugService.start()
 	end
 
 	local ops: { [string]: Op } = {
-		StartBotMatch = function(userId, difficulty, brain)
+		StartBotMatch = function(userId, difficulty, brain, arenaName, mode)
 			local player = if typeof(userId) == "number" then Players:GetPlayerByUserId(userId) else nil
 			if not player then
 				return nil, "no such player"
 			end
-			return MatchService.startBotMatch(player, difficulty, brain)
+			if arenaName ~= nil and typeof(arenaName) ~= "string" then
+				return nil, "arenaName must be a string"
+			end
+			if mode ~= nil and not MatchRules.isMode(mode) then
+				return nil, "mode must be 1v1, 2v2 or Practice"
+			end
+			return MatchService.startBotMatch(player, difficulty, brain, arenaName, mode)
+		end,
+		PadState = function()
+			return DuelPadService.getState()
+		end,
+		SkipResult = function(matchName, choice)
+			if typeof(matchName) ~= "string" or (choice ~= "Rematch" and choice ~= "ToLobby") then
+				return false, "needs a match name and Rematch or ToLobby"
+			end
+			if not MatchService.skipResult(matchName, choice) then
+				return false, "no such match in its result stage"
+			end
+			return true
 		end,
 		State = function(matchName)
 			return MatchService.getState(if typeof(matchName) == "string" then matchName else nil)
@@ -175,12 +195,12 @@ function DebugService.start()
 
 	local hook = Instance.new("BindableFunction")
 	hook.Name = "DD_Debug"
-	hook.OnInvoke = function(op: any, a: any, b: any, c: any): (any, string?)
+	hook.OnInvoke = function(op: any, a: any, b: any, c: any, d: any, e: any): (any, string?)
 		local run = ops[op]
 		if not run then
 			return false, "unknown op"
 		end
-		return run(a, b, c)
+		return run(a, b, c, d, e)
 	end
 	hook.Parent = ServerStorage
 end

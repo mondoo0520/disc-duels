@@ -608,3 +608,45 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - `Kit`의 큰 부품에는 `Name`이라는 자식을 가진 것이 있다. `parent.Name`은 이름 문자열이니 `FindFirstChild("Name")`이나 돌려받은 표를 쓴다.
 - 기기 구분: 높이나 너비가 500px 미만이면 폰 배치, 터치이거나 화면비 1.5 미만이면 태블릿 배치.
 - `StarterGui.ScreenOrientation`은 `LandscapeSensor`다 (리드가 바꿨다. 세로 배치는 없다).
+
+### 14.14 둘째 묶음에서 정해진 것 (2026-12-30, B·C2·F 보고와 플레이 테스트에서. 리드가 확인한 것만)
+
+**서버 (B)**
+
+- 매치를 만드는 함수는 `MatchService.startMatch({mode, people = {{player, team}}, botLevel?, brain?, arenaName?})` 하나다. 판정 계산은 `MatchRules`, 경기장·원반·매치 Folder 만들기는 `MatchBuilder`, 결과 알림과 제공자는 `MatchHooks`, 패드 규칙은 `PadLogic`, 리모트 속도 제한은 `RateLimit`에 있다.
+- 참가자가 나가거나 죽으면 `SlotN`은 0이 되고 그 원반이 지워진다. `TeamN`은 남는다 (그 사람이 받아친 원반의 편이 유지돼야 한다). 2v2는 양 팀에 참가자가 있고 사람이 한 명이라도 있으면 한 명 모자란 채 계속한다. 한 팀이 다 없어지면 남은 팀이 기권승하고 `Result`로 간다.
+- `Loading` 중 이탈은 승패 없는 취소다. 봇만 남은 매치는 `Result` 없이 닫힌다.
+- 재대결을 눌러도 상대 팀에 아무도 없으면 로비로 간다.
+- 패드: `StartAtClock`은 `Starting`이 아니면 0이다. `Busy`는 매치 만들기에 실패해(경기장이 다 찼을 때 등) 2초 쉬는 상태다. 봇 패드와 연습 패드도 3초 기다린 뒤 시작한다. 인원보다 많이 서면 먼저 온 순서로 앉고, 앉은 사람이 바뀌면 3초를 다시 센다. `OfferBots`가 true일 때만 `FillBots`가 먹는다.
+- `BotLevel`은 봇이 하나라도 있으면 적고 연습에는 없다. 결과 표의 `isBotMatch`는 한 팀에 사람이 없을 때 true다.
+- 결과 제공자(`setResultProvider`)는 남아 있는 사람마다 매치당 한 번, `onMatchEnded`보다 먼저 불린다. 오래 기다리면 안 된다 (`Result`가 끝난 뒤 돌려준 값은 화면에 가지 않는다). 오류가 나면 빈 값을 보낸다. `onPracticeEvent`는 `{player, kind}`를 준다.
+- 봇의 `Accent` 색은 사람이 모두 한 팀일 때만 서버가 칠한다 (같은 팀 `TeamColorMine`, 상대 `TeamColorEnemy`). 양 팀에 사람이 있으면 칠하지 않는다. 그 경우 클라이언트가 자기 기준으로 칠해야 하는데 아직 없다 (M5).
+- 봇은 꾸미기 표에서 기본값이 아닌 것을 무작위로 입는다. 이름은 "봇 ○○" 12개 중에서 한 매치 안에 겹치지 않게 고른다.
+- 콘솔: `start` 줄 끝에 `mode=`, `practice start` 줄에 자리와 경기장이 붙는다. `result: to lobby`는 시간 초과에도 찍힌다.
+- 연습 자리 (리드가 더함): `Config.PracticePlayerZ = 9`, `Config.PracticeBotZ = 15`. 연습에서는 자리 1(플레이어)이 경기장 중심에서 -Z로 9, 자리 2(봇)가 +Z로 15에 마주 선다. 보통 시작 자리는 벽이 서로를 가려서 봇의 원반이 닿지 않았다. `MatchBuilder.arena(template, name, center, practice?)`가 자리를 정한다.
+- 퇴장 (리드가 더함): 매치 Folder에 `ExitFace`(로비 시작 자리가 보는 방향)가 있다. `Round`는 자리마다 `ExitPos`에서 3스터드 떨어진 곳(자리 번호마다 90도)에 세우고 `ExitFace`를 보게 한다. `Controllers.Camera`는 매치가 끝나고 내 캐릭터가 `ExitPos` 12스터드 안에 오면 화면을 `ExitFace` 쪽으로 한 번 돌린다.
+- 테스트: `ServerTests` 168 (가짜 시계, 플레이어, 시뮬레이션으로 매치 끝까지 돌린다).
+
+**로비 UI (C2)**
+
+- 패드 Attribute는 클라이언트에서 `UI.PadSigns.PadInfo`로 읽는다. 위에 섰는지의 높이 기준 8은 서버 `PadLogic.MAX_HEIGHT`와 같게 둔다.
+- `Leave`를 보낸 사람은 패드에서 내려올 때까지 대기자가 아니다. 클라이언트도 그때까지 대기 띠를 숨긴다. "더 기다리기"는 서버에 보내지 않고 물음만 숨긴다.
+- `State = "Busy"`의 화면 문구는 "자리 나는 중"이다.
+- `Shop.open()`은 매치 중에는 아무 일도 하지 않고, 창은 매치가 시작되면 닫힌다. 닫기는 X 버튼과 게임패드 B다.
+- "오늘의 상점"은 `source == "Coins"`인 것 중 종류마다 하나를 UTC 날짜로 고른다.
+- 패드 표지는 `Sign` 위치에서 위로 자란다. 크기는 `PadSigns`의 `LOOK` 표에 있다 (1v1·2v2·봇 7×3.4스터드, 연습 6.5×2.4). 내가 선 패드의 표지는 나에게만 숨긴다. 띠 색은 비었으면 흰색, 대기와 시작은 초록, `Busy`는 회색이다.
+- 게임패드: 봇과 하기는 십자키 위, 취소는 십자키 아래.
+- 로비 HUD는 Player Attribute `Coins`, 레벨, 경험치만 읽는다 (M4에서 값이 들어온다). 구매 창을 띄우는 코드는 없다.
+- 키오스크 `ProximityPrompt`는 Roblox 기본 모양이다 (M5에서 바꾼다).
+
+**액션감 (F)**
+
+- 흔들림과 밀림은 기울기(roll)와 시선 방향 앞뒤 이동만 쓴다. 화면 가운데 광선이 그대로라 조준이 바뀌지 않는다. 옆 이동이나 좌우·상하 회전을 더하지 않는다.
+- `Camera.shakeScale`(0~1)이 모든 흔들림과 밀림의 배율이다. 설정창은 이 값만 바꾼다.
+- 멈칫은 `DiscView`가 그리는 원반에만 건다. 내게서 35스터드 안의 상대 공격에는 걸지 않는다.
+- `Audio.play(name, position?, pitch?, gain?)`: 같은 소리는 0.035초(`Miss`, `Dash`는 0.2초) 안에 겹치지 않고 큰 쪽이 남는다.
+- 꾸미기 등급(`rarity`)은 조각 입자의 수와 KO 두 번째 터짐(희귀 이상)만 바꾼다. 판정, 흔들림, 멈칫, 이펙트의 기준 크기는 등급과 상관없다.
+- `Result`에서 `Winner`가 0이 아니면 `Camera.showcaseSlot` 자리의 원반이 승자 머리 위를 돌고, 그 사람의 KO 이펙트가 두 번 터진다.
+- `Effects`가 `Camera`를 `require`한다. `Camera`에서 `Effects`를 부르면 순환이 된다.
+- M4 스킨 표에서 `body` 색을 팀 색(파랑, 주황)이나 경고색에 가깝게 잡지 않는다 (조각 입자가 헷갈린다).
+- 순간별 값과 참고한 글은 `docs/research-dev/feel-notes.md`에 있다.

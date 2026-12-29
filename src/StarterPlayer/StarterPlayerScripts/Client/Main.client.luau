@@ -16,6 +16,11 @@ local MODULES: { Entry } = {
 	{ folder = "Controllers", name = "Audio", optional = true },
 	{ folder = "UI", name = "Hud" },
 	{ folder = "UI", name = "TouchButtons" },
+	{ folder = "UI", name = "MatchResult" },
+	{ folder = "UI", name = "LobbyHud", optional = true },
+	{ folder = "UI", name = "PadSigns", optional = true },
+	{ folder = "UI", name = "Boards", optional = true },
+	{ folder = "UI", name = "Shop", optional = true },
 }
 
 for _, entry in MODULES do

@@ -1,0 +1,340 @@
+--!strict
+-- Lobby HUD: level, coins, shop button, the waiting strip of a duel pad and the offer to fill it with bots.
+-- Hidden during a match: nothing that leads to the shop is on the fight screen.
+-- Level and coins only follow the player attributes, so they come alive when the data part writes them.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Kit = require(script.Parent:WaitForChild("Kit")) :: any
+local PadInfo = require(script.Parent:WaitForChild("PadSigns"):WaitForChild("PadInfo")) :: any
+local Shop = require(script.Parent:WaitForChild("Shop")) :: any
+local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
+
+local COLOR = Kit.COLOR
+local TEXT = Kit.TEXT
+local POLL = 0.1
+local REQUEST_GAP = 0.5 -- the server takes one request per half second
+local FILL_WAIT = 2 -- the offer comes back when the server did not answer
+local ROW = 46 -- height of the top row, raised to 44 px on touch screens
+local GAP = 10
+local QUEUE_WIDTH = 520
+local CANCEL_WIDTH = 116
+local FILL_KEY = Enum.KeyCode.DPadUp
+local LEAVE_KEY = Enum.KeyCode.DPadDown
+
+export type View = {
+	visible: boolean,
+	queue: string, -- "" hides the strip
+	ask: boolean,
+}
+
+local LobbyHud = {}
+
+-- ---------------------------------------------------------------- building
+
+local function buildStats(gui: Instance)
+	local left = Kit.group(gui, "Stats", {
+		AutomaticSize = Enum.AutomaticSize.X,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, GAP, 0.5, 0),
+	})
+	Kit.list(left, "X", GAP, { HorizontalAlignment = Enum.HorizontalAlignment.Left })
+
+	local level = Kit.panel(left, "Level", { LayoutOrder = 1 })
+	Kit.pad(level, 16)
+	Kit.list(level, "X", 10)
+	local levelLabel = Kit.label(level, "Label", TEXT.Body, {
+		LayoutOrder = 1,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromScale(0, 1),
+	})
+	local meter = Kit.newMeter(level, "Xp", 16)
+	meter.frame.LayoutOrder = 2
+	meter.frame.Size = UDim2.fromOffset(0, 16)
+	Kit.make("UIFlexItem", meter.frame, { FlexMode = Enum.UIFlexMode.Fill })
+
+	local purse = Kit.panel(left, "Purse", { LayoutOrder = 2, AutomaticSize = Enum.AutomaticSize.X })
+	Kit.pad(purse, 16)
+	Kit.list(purse, "X", 0)
+	local least = Kit.make("UISizeConstraint", purse, {})
+	local coins = Kit.newCoins(purse, TEXT.Body)
+
+	Kit.onLayout(left, function(class)
+		local row = Kit.touch(ROW)
+		left.Size = UDim2.fromOffset(0, row)
+		level.Size = UDim2.fromOffset(if class == "phone" then 156 else 196, row)
+		purse.Size = UDim2.fromOffset(0, row)
+		least.MinSize = Vector2.new(if class == "phone" then 130 else 150, 0)
+	end)
+	return { frame = left, level = levelLabel, meter = meter, coins = coins }
+end
+
+local function buildQueue(gui: Instance)
+	local strip = Kit.panel(gui, "Queue", { Visible = false, AnchorPoint = Vector2.new(0.5, 0.5) })
+	local label = Kit.label(strip, "Label", TEXT.Body, {
+		Position = UDim2.fromOffset(18, 0),
+		Size = UDim2.new(1, -CANCEL_WIDTH - 26, 1, 0),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+	local cancel = Kit.newButton(strip, "Cancel", "취소", "Second")
+	cancel.button.AnchorPoint = Vector2.new(1, 0)
+	cancel.button.Position = UDim2.fromScale(1, 0)
+	cancel.button.Size = UDim2.new(0, CANCEL_WIDTH, 1, 0)
+	return { frame = strip, label = label, cancel = cancel }
+end
+
+local function buildAsk(gui: Instance)
+	local strip = Kit.panel(gui, "BotOffer", { Visible = false })
+	Kit.place(strip, {
+		pc = { 0.5, 0, 0, 6, 700, 68 },
+		tablet = { 0.5, 0, 0, 6, 525, 56 },
+		phone = { 0.5, 0, 0, 2, 390, 50 },
+	})
+	Kit.pad(strip, 16)
+	Kit.list(strip, "X", 10)
+	local label = Kit.label(strip, "Label", TEXT.Body, {
+		LayoutOrder = 1,
+		Size = UDim2.fromScale(0, 1),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	label.Text = "봇으로 채울까?"
+	Kit.make("UIFlexItem", label, { FlexMode = Enum.UIFlexMode.Fill })
+	local fill = Kit.newButton(strip, "Fill", "", "Main")
+	fill.button.LayoutOrder = 2
+	local wait = Kit.newButton(strip, "KeepWaiting", "더 기다리기", "Second")
+	wait.button.LayoutOrder = 3
+	Kit.onLayout(strip, function()
+		fill.button.Size = UDim2.fromOffset(180, Kit.touch(56))
+		wait.button.Size = UDim2.fromOffset(184, Kit.touch(56))
+	end)
+	return { frame = strip, fill = fill, wait = wait }
+end
+
+-- The strip sits on the middle of the screen when it can, else between the coins and the shop button.
+local function placeQueue(refs: any)
+	local gui, scale = refs.top, Kit.scale()
+	local origin = gui.AbsolutePosition.X
+	local stats, shop = refs.stats.frame, refs.shop.button
+	local low = stats.AbsolutePosition.X + stats.AbsoluteSize.X - origin + GAP * scale
+	local high = shop.AbsolutePosition.X - origin - GAP * scale
+	local width = math.min(QUEUE_WIDTH * scale, high - low)
+	if width <= 0 then
+		return
+	end
+	local camera = Workspace.CurrentCamera
+	local middle = (if camera then camera.ViewportSize.X else gui.AbsoluteSize.X) / 2 - origin
+	local center = math.max(low + width / 2, math.min(middle, high - width / 2))
+	refs.queue.frame.Position = UDim2.new(0, center / scale, 0.5, 0)
+	refs.queue.frame.Size = UDim2.fromOffset(width / scale, Kit.touch(ROW))
+end
+
+function LobbyHud.build(parent: Instance)
+	-- The row shares the top bar with the Roblox buttons. Its height and free width differ per device.
+	local top = Kit.newScreen("LobbyTop", 8, Enum.ScreenInsets.TopbarSafeInsets)
+	local below = Kit.newScreen("LobbyBelow", 8, Enum.ScreenInsets.CoreUISafeInsets)
+	local stats = buildStats(top)
+	local shop = Kit.newButton(top, "ShopButton", "상점", "Second", "Shop")
+	shop.button.AnchorPoint = Vector2.new(1, 0.5)
+	shop.button.Position = UDim2.new(1, -GAP, 0.5, 0)
+	local refs = {
+		top = top,
+		below = below,
+		stats = stats,
+		shop = shop,
+		queue = buildQueue(top),
+		ask = buildAsk(below),
+	}
+	local function fit()
+		placeQueue(refs)
+	end
+	Kit.onLayout(shop.button, function()
+		shop.button.Size = UDim2.fromOffset(150, Kit.touch(ROW))
+		fit()
+	end)
+	for _, object in { top, stats.frame, shop.button } do
+		object:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+		object:GetPropertyChangedSignal("AbsolutePosition"):Connect(fit)
+	end
+	LobbyHud.drawKeys(refs, UserInputService.PreferredInput)
+	top.Parent = parent
+	below.Parent = parent
+	fit()
+	return refs
+end
+
+-- ---------------------------------------------------------------- drawing
+
+function LobbyHud.drawStats(refs: any, coins: number, level: number, xp: number, toNext: number)
+	refs.stats.coins.set(Kit.comma(coins))
+	refs.stats.level.Text = "레벨 " .. level
+	refs.stats.meter.set(xp / math.max(1, toNext))
+end
+
+-- A gamepad has no pointer in the lobby, so both answers also have a key.
+function LobbyHud.drawKeys(refs: any, input: Enum.PreferredInput)
+	local pad = input == Enum.PreferredInput.Gamepad
+	refs.queue.cancel.set(if pad then "취소 (↓)" else "취소")
+	refs.ask.fill.set(if pad then "봇과 하기 (↑)" else "봇과 하기")
+end
+
+function LobbyHud.draw(refs: any, view: View)
+	local queue, ask = view.queue ~= "", view.ask
+	refs.top.Enabled = view.visible
+	refs.below.Enabled = view.visible
+	if queue and refs.queue.label.Text ~= view.queue then
+		refs.queue.label.Text = view.queue
+	end
+	if refs.queue.frame.Visible ~= queue then
+		refs.queue.frame.Visible = queue
+	end
+	if refs.ask.frame.Visible ~= ask then
+		refs.ask.frame.Visible = ask
+		if ask then
+			Kit.popIn(refs.ask.frame)
+		end
+	end
+end
+
+-- Text of the waiting strip, or "" when the pad is not collecting people.
+function LobbyHud.queueText(pad: Instance, waited: number): string
+	local state, label = PadInfo.state(pad), PadInfo.label(pad)
+	if state == "Starting" then
+		local seconds = PadInfo.seconds(pad)
+		return if seconds and seconds > 0
+			then string.format("곧 시작 · %s · %d", label, seconds)
+			else "곧 시작 · " .. label
+	elseif state == "Waiting" then
+		local people, slots = PadInfo.people(pad)
+		local mode = if slots > 2 then string.format("%s %d/%d", label, people, slots) else label
+		local seconds = math.floor(waited)
+		return string.format("상대 찾는 중 · %s · %d:%02d", mode, seconds // 60, seconds % 60)
+	elseif state == "Busy" then
+		return "자리 나는 중 · " .. label
+	end
+	return ""
+end
+
+-- ---------------------------------------------------------------- state
+
+local started = false
+local view: View = { visible = true, queue = "", ask = false }
+local currentPad: Instance? = nil
+local steppedAt = 0
+local left = false -- pressed cancel: stay quiet until the character steps off
+local askMutedUntil = 0
+local lastRequest = -math.huge
+
+local function request(action: string): boolean
+	local pad = currentPad
+	local now = os.clock()
+	if not pad or now - lastRequest < REQUEST_GAP then
+		return false
+	end
+	local remote = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"):FindFirstChild("PadRequest")
+	if not remote or not remote:IsA("RemoteEvent") then
+		return false
+	end
+	lastRequest = now
+	remote:FireServer(pad.Name, action)
+	return true
+end
+
+local function update(refs: any)
+	local now = os.clock()
+	view.visible = Arena.current() == nil
+	local pad = if view.visible then PadInfo.standing(Arena.localRoot()) else nil
+	if pad ~= currentPad then
+		currentPad = pad
+		steppedAt = now
+		left = false
+		askMutedUntil = 0
+	end
+	if pad and not left then
+		view.queue = LobbyHud.queueText(pad, now - steppedAt)
+		view.ask = PadInfo.state(pad) == "Waiting" and pad:GetAttribute("OfferBots") == true and now >= askMutedUntil
+	else
+		view.queue = ""
+		view.ask = false
+	end
+	LobbyHud.draw(refs, view)
+end
+
+local function onCancel()
+	if view.queue ~= "" and request("Leave") then
+		left = true
+	end
+end
+
+local function onFill()
+	if view.ask and request("FillBots") then
+		askMutedUntil = os.clock() + FILL_WAIT
+	end
+end
+
+local function setUpKeys(refs: any): InputContext
+	local context = Instance.new("InputContext")
+	context.Name = "PadContext"
+	context.Enabled = false
+	for key, fn in { [FILL_KEY] = onFill, [LEAVE_KEY] = onCancel } do
+		local action = Instance.new("InputAction")
+		action.Name = key.Name .. "Action"
+		action.Type = Enum.InputActionType.Bool
+		local binding = Instance.new("InputBinding")
+		binding.KeyCode = key
+		binding.Parent = action
+		action.Parent = context
+		action.Pressed:Connect(fn)
+	end
+	context.Parent = refs.top
+	return context
+end
+
+local function watchStats(refs: any)
+	local player = Players.LocalPlayer
+	local function read(name: string, default: number): number
+		local value = player:GetAttribute(name)
+		return if type(value) == "number" then value else default
+	end
+	local function draw()
+		LobbyHud.drawStats(refs, read("Coins", 0), read("Level", 1), read("Xp", 0), read("XpToNext", 100))
+	end
+	for _, name in { "Coins", "Level", "Xp", "XpToNext" } do
+		player:GetAttributeChangedSignal(name):Connect(draw)
+	end
+	draw()
+end
+
+function LobbyHud.start()
+	if started then
+		return
+	end
+	started = true
+	local refs = LobbyHud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
+	watchStats(refs)
+	refs.shop.onPress(Shop.open)
+	refs.queue.cancel.onPress(onCancel)
+	refs.ask.fill.onPress(onFill)
+	refs.ask.wait.onPress(function()
+		askMutedUntil = math.huge -- until the character steps off
+	end)
+	local context = setUpKeys(refs)
+	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+		LobbyHud.drawKeys(refs, UserInputService.PreferredInput)
+	end)
+	task.spawn(PadInfo.folder) -- the row does not wait for the lobby to stream in
+	while true do
+		update(refs)
+		-- In the shop the direction pad moves the selection.
+		local keys = view.queue ~= "" and not Shop.isOpen()
+		if context.Enabled ~= keys then
+			context.Enabled = keys
+		end
+		task.wait(POLL)
+	end
+end
+
+return LobbyHud

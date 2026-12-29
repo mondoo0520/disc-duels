@@ -51,6 +51,22 @@ local Config = {
 	CloseTimeout = 3,
 	MaxMatches = 10,
 
+	-- Duel pads and the result stage (M3)
+	PadStartDelay = 3, -- both sides stay full for this long, then the match starts
+	PadBotOfferAfter = 15, -- a lone waiter may fill the empty slots with bots after this
+	FillBotLevel = 2,
+	ResultShowcaseTime = 4, -- winner showcase before the result panel opens
+	ResultTime = 15, -- the result stage closes by itself after this
+
+	-- Practice (M3)
+	PracticeRevive = 1.5,
+	PracticeThrowEvery = 4,
+	PracticeDiscSpeed = 60,
+	-- Practice seats sit in the open middle: from the normal seats the cover walls hide the two sides from each other.
+	-- The player keeps 10 studs of free floor behind for the camera.
+	PracticePlayerZ = 9,
+	PracticeBotZ = 15,
+
 	-- Arena (template is built around the origin, clones are placed by MatchService)
 	ArenaLength = 80,
 	ArenaWidth = 50,

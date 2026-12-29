@@ -16,13 +16,20 @@ type SoundDef = {
 	to: number,
 	voices: number,
 	flat: boolean?,
+	jitter: number?, -- random pitch, as a share of the asked one, so repeats do not sound the same
+	gap: number?, -- calls closer together than this count as one sound
 }
 
 local SOUNDS: { [string]: SoundDef } = {
-	Throw = { asset = "rbxassetid://9125920179", volume = 1.6, from = 0.12, to = 0.7, voices = 3 },
-	Bounce = { asset = "rbxassetid://9118168612", volume = 0.9, from = 0.17, to = 0.8, voices = 5 },
-	Parry = { asset = "rbxassetid://9113634061", volume = 1, from = 0.12, to = 1, voices = 3 },
-	KO = { asset = "rbxassetid://9116385087", volume = 1.5, from = 0.03, to = 2.2, voices = 2 },
+	Throw = { asset = "rbxassetid://9125920179", volume = 1.6, from = 0.12, to = 0.7, voices = 3, jitter = 0.05 },
+	Bounce = { asset = "rbxassetid://9118168612", volume = 0.9, from = 0.17, to = 0.8, voices = 5, jitter = 0.03 },
+	Parry = { asset = "rbxassetid://9113634061", volume = 1, from = 0.12, to = 1, voices = 3, jitter = 0.02 },
+	KO = { asset = "rbxassetid://9116385087", volume = 1.5, from = 0.03, to = 2.2, voices = 2, jitter = 0.04 },
+	-- Low body under a parry or a KO. Never played alone.
+	Thump = { asset = "rbxassetid://9113551901", volume = 1.8, from = 0.02, to = 0.8, voices = 4, jitter = 0.04 },
+	-- The throw whoosh again, on its own voices so it cannot cut a real throw.
+	Miss = { asset = "rbxassetid://9125920179", volume = 1, from = 0.12, to = 0.45, voices = 2, jitter = 0.05, gap = 0.2 },
+	Dash = { asset = "rbxassetid://9125920179", volume = 1, from = 0.12, to = 0.5, voices = 2, jitter = 0.05, gap = 0.2 },
 	Countdown = {
 		asset = "rbxasset://sounds/electronicpingshort.wav",
 		volume = 0.8,
@@ -34,17 +41,20 @@ local SOUNDS: { [string]: SoundDef } = {
 }
 
 -- Volume over distance in studs. The arena is about 95 studs corner to corner.
-local ATTENUATION = { [0] = 1, [25] = 0.9, [60] = 0.5, [110] = 0.2, [200] = 0 }
+local ATTENUATION = { [0] = 1, [15] = 0.95, [35] = 0.65, [60] = 0.42, [110] = 0.15, [200] = 0 }
 local GO_PITCH = 1.6
+local MIN_GAP = 0.035 -- two frames at 60 fps
+local MAX_GAIN = 1.5
 
 type Voice = { player: AudioPlayer, spot: Attachment? }
-type Pool = { voices: { Voice }, next: number }
+type Pool = { voices: { Voice }, next: number, last: number, playedAt: number, gain: number }
 
 local folder: Folder? = nil
 local pools: { [string]: Pool } = {}
 local connection: RBXScriptConnection? = nil
 local lastLiveAt = 0
 local lastCount = 0
+local random = Random.new()
 
 local Audio = {}
 
@@ -77,7 +87,7 @@ local function build()
 		if def.asset == "" then
 			continue
 		end
-		local pool: Pool = { voices = {}, next = 1 }
+		local pool: Pool = { voices = {}, next = 1, last = 1, playedAt = -math.huge, gain = 0 }
 		for index = 1, def.voices do
 			local player = Instance.new("AudioPlayer")
 			player.Name = name .. index
@@ -107,7 +117,8 @@ local function build()
 end
 
 -- Plays a sound from the table above. `position` is ignored by flat sounds. Unknown or empty names are silent.
-function Audio.play(name: string, position: Vector3?, pitch: number?)
+-- The same sound asked for again within its gap does not stack: the louder call keeps the voice.
+function Audio.play(name: string, position: Vector3?, pitch: number?, gain: number?)
 	if not folder then
 		build()
 	end
@@ -115,15 +126,28 @@ function Audio.play(name: string, position: Vector3?, pitch: number?)
 	if not pool then
 		return
 	end
-	local voice = pool.voices[pool.next]
-	pool.next = pool.next % #pool.voices + 1
+	local def = SOUNDS[name]
+	local level = math.clamp(gain or 1, 0, MAX_GAIN)
+	local now = os.clock()
+	local again = now - pool.playedAt < (def.gap or MIN_GAP)
+	if level <= 0 or (again and level <= pool.gain) then
+		return
+	end
+	if not again then
+		pool.last = pool.next
+		pool.next = pool.next % #pool.voices + 1
+		pool.playedAt = now
+	end
+	pool.gain = level
+	local voice = pool.voices[pool.last]
 	if voice.spot and position then
 		voice.spot.WorldPosition = position
 	end
 	local player = voice.player
 	player:Stop()
-	player.PlaybackSpeed = pitch or 1
-	player.TimePosition = SOUNDS[name].from
+	player.Volume = def.volume * level
+	player.PlaybackSpeed = (pitch or 1) * (1 + random:NextNumber(-1, 1) * (def.jitter or 0))
+	player.TimePosition = def.from
 	player:Play()
 end
 

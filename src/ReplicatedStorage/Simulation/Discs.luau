@@ -143,8 +143,19 @@ local function launchFrom(params: RaycastParams, root: BasePart, dir: Vector3, d
 	return DiscMath.launchPoint(flight, from, dir, Config.ThrowOffset, Config.DiscRadius, Config.WallSkin, castWalls)
 end
 
+-- Puts a disc back in its owner's hand. The part stays where it is: clients draw the held disc.
+function Discs.hold(disc: Instance)
+	disc:SetAttribute("State", "Held")
+	disc:SetAttribute("AttackSlot", disc:GetAttribute("OwnerSlot") or 0)
+	disc:SetAttribute("Speed", 0)
+	disc:SetAttribute("Bounces", 0)
+end
+
+-- Server only. KOSeq grows by one per KO, in the same step as the record of who did it.
 local function knockOut(root: BasePart, bySlot: number, bounces: number)
+	bump(root, "KOSeq", 1)
 	root:SetAttribute("KO", true)
+	root:SetAttribute("KOAt", time())
 	root:SetAttribute("KOBySlot", bySlot)
 	root:SetAttribute("KOBounces", bounces)
 end
@@ -166,7 +177,8 @@ function Discs.tryThrow(match: Folder, slot: number, root: BasePart, dir: Vector
 	if RunService:GetPredictionStatus(disc) == Enum.PredictionStatus.None then
 		return false
 	end
-	local speed, maxBounces = Rules.throwStats(MatchState.isSudden(match))
+	local isTrainer = MatchState.isPractice(match) and MatchState.isBot(MatchState.idOf(match, slot))
+	local speed, maxBounces = Rules.throwStats(MatchState.isSudden(match), isTrainer)
 	moveDisc(disc, launchFrom(params, root, dir, discY))
 	disc:SetAttribute("State", "Flying")
 	disc:SetAttribute("AttackSlot", slot)
@@ -370,10 +382,19 @@ local function simulateReturning(match: Folder, disc: BasePart, deltaTime: numbe
 		end
 	end
 	if caught then
-		disc:SetAttribute("State", "Held")
-		disc:SetAttribute("AttackSlot", ownerSlot)
-		disc:SetAttribute("Speed", 0)
-		disc:SetAttribute("Bounces", 0)
+		Discs.hold(disc)
+	end
+end
+
+-- The attack of someone who is out counts no more: the disc goes back to its owner.
+local function recallIfAttackerOut(match: Folder, disc: BasePart)
+	if disc:GetAttribute("State") ~= "Flying" then
+		return
+	end
+	local attackSlot = disc:GetAttribute("AttackSlot") or 0
+	local root = if attackSlot > 0 then MatchState.getRoot(MatchState.idOf(match, attackSlot)) else nil
+	if root and root:GetAttribute("KO") == true then
+		startReturn(disc)
 	end
 end
 
@@ -382,16 +403,29 @@ function Discs.Simulate(deltaTime: number)
 		local phase = match:GetAttribute("Phase")
 		local discs = match:FindFirstChild("Discs")
 		-- Discs keep flying through RoundEnd (without hits) so the last throw does not freeze.
-		if discs == nil or (phase ~= "Round" and phase ~= "RoundEnd") then
+		if discs == nil or (phase ~= "Round" and phase ~= "RoundEnd" and phase ~= "Result") then
 			continue
 		end
-		for _, child in discs:GetChildren() do
+		local children = discs:GetChildren()
+		if MatchState.isLive(match) then
+			-- Before any disc moves, so two people can still knock each other out in the same step.
+			for _, child in children do
+				if RunService:GetPredictionStatus(child) ~= Enum.PredictionStatus.None then
+					recallIfAttackerOut(match, child :: BasePart)
+				end
+			end
+		end
+		for _, child in children do
 			local disc = child :: BasePart
 			if RunService:GetPredictionStatus(disc) == Enum.PredictionStatus.None then
 				continue
 			end
 			local state = disc:GetAttribute("State")
-			if state == "Flying" then
+			if phase == "Result" then
+				if state ~= "Held" then
+					Discs.hold(disc)
+				end
+			elseif state == "Flying" then
 				simulateFlying(match, disc, deltaTime)
 			elseif state == "Returning" then
 				simulateReturning(match, disc, deltaTime)

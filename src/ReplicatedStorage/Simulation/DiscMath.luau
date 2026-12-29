@@ -13,6 +13,7 @@ local MIN_DISTANCE = 1e-3
 local MIN_FLAT = 0.05
 local PROBE_RADIUS = 0.2 -- thin enough to fit between a character's center and a wall it touches
 local PROBE_COUNT = 8
+local MAX_CLEAR_PASSES = 4
 
 local PROBES: { Vector3 } = {}
 for i = 1, PROBE_COUNT do
@@ -79,6 +80,28 @@ function DiscMath.hitFraction(a: Vector3, b: Vector3, p: Vector3, radius: number
 	return if distance <= radius then t else nil
 end
 
+-- Wall search for a flying disc. A cast does not see walls it already overlaps (acute corners, narrow gaps),
+-- so a thin core is cast too: a wall that only the core meets counts as touched, and nothing gets through.
+local function sweep(
+	ctx: any,
+	from: Vector3,
+	radius: number,
+	dir: Vector3,
+	distance: number,
+	cast: Cast
+): (number?, Vector3?)
+	local wide, wideNormal = cast(ctx, from, radius, dir, distance)
+	local core, coreNormal = cast(ctx, from, PROBE_RADIUS, dir, distance)
+	if core and coreNormal and (wide == nil or wide > core) then
+		local n = DiscMath.flatUnit(coreNormal)
+		local approach = if n then -dir:Dot(n) else 0
+		if approach > 0 then
+			return math.max(0, core - (radius - PROBE_RADIUS) / approach), coreNormal
+		end
+	end
+	return wide, wideNormal
+end
+
 -- One step of flight. Returns position, direction, bounce count and what happened.
 -- The wall contact after `maxBounces` bounces starts the return.
 function DiscMath.advance(
@@ -98,7 +121,7 @@ function DiscMath.advance(
 		if left <= MIN_DISTANCE then
 			break
 		end
-		local hitDistance, normal = cast(ctx, pos, radius, dir, left)
+		local hitDistance, normal = sweep(ctx, pos, radius, dir, left, cast)
 		-- Stop a little short: a cast does not see walls it already touches (corners).
 		local stop = pos + dir * (if hitDistance then math.max(0, hitDistance - skin) else left)
 		local t = visit(ctx, pos, stop)
@@ -117,7 +140,9 @@ function DiscMath.advance(
 		dir = DiscMath.reflect(dir, normal)
 		local n = DiscMath.flatUnit(normal)
 		if n then
-			pos += n * skin
+			-- In a narrow corner the push must not press the disc into the other wall.
+			local room = cast(ctx, pos, radius, n, 2 * skin)
+			pos += n * (if room then room / 2 else skin)
 		end
 	end
 	return pos, dir, bounces, "Flying"
@@ -126,15 +151,25 @@ end
 -- Moves a point away from nearby walls until a disc fits there. Without this a thrower
 -- hugging a wall would start the disc inside it, and the cast would miss that wall.
 function DiscMath.clearOfWalls(ctx: any, pos: Vector3, radius: number, skin: number, cast: Cast): Vector3
-	for _, probe in PROBES do
-		local distance, normal = cast(ctx, pos, PROBE_RADIUS, probe, radius)
-		local n = if normal then DiscMath.flatUnit(normal) else nil
-		if distance and n then
-			local toWall = PROBE_RADIUS + distance * math.max(0, -probe:Dot(n))
-			local push = radius + 2 * skin - toWall
-			if push > 0 then
-				pos += n * push
+	-- Leaving one wall can press into another, so look again until nothing is too close.
+	for _ = 1, MAX_CLEAR_PASSES do
+		local moved = false
+		for _, probe in PROBES do
+			local distance, normal = cast(ctx, pos, PROBE_RADIUS, probe, radius)
+			local n = if normal then DiscMath.flatUnit(normal) else nil
+			if distance and n then
+				local toWall = PROBE_RADIUS + distance * math.max(0, -probe:Dot(n))
+				local push = radius + 2 * skin - toWall
+				if push > MIN_DISTANCE then
+					-- Never push the center through a wall on the other side.
+					local room = cast(ctx, pos, PROBE_RADIUS, n, push)
+					pos += n * (if room then room / 2 else push)
+					moved = true
+				end
 			end
+		end
+		if not moved then
+			break
 		end
 	end
 	return pos
@@ -151,7 +186,7 @@ function DiscMath.launchPoint(
 	cast: Cast
 ): Vector3
 	local origin = DiscMath.clearOfWalls(ctx, from, radius, skin, cast)
-	local blocked = cast(ctx, origin, radius, dir, offset + skin)
+	local blocked = sweep(ctx, origin, radius, dir, offset + skin, cast)
 	return if blocked then origin else origin + dir * offset
 end
 

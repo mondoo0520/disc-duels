@@ -7,7 +7,8 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
-local Kit = require(script.Parent:WaitForChild("Hud"):WaitForChild("Kit")) :: any
+local Kit = require(script.Parent:WaitForChild("Kit")) :: any
+local Hud = require(script.Parent:WaitForChild("Hud")) :: any
 local Arena = require(script.Parent.Parent.Controllers.Arena)
 local Input = require(script.Parent.Parent.Controllers.Input)
 
@@ -117,11 +118,8 @@ local function send(button: Button, now: number, force: boolean)
 end
 
 local function newButton(kind: string, action: string, holder: Frame): Button
-	local view = Kit.newAbility(kind, holder, UDim.new(0.5, 0))
+	local view = Kit.newAbility(kind, holder, UDim.new(0.5, 0), true)
 	view.frame.AnchorPoint = Vector2.new(0.5, 0.5)
-	if kind == "Disc" then
-		view.name.Text = "던지기"
-	end
 	-- Parry and dash swallow the finger. The throw button lets it through,
 	-- so the finger that holds the throw can also turn the default camera.
 	view.frame.Active = kind ~= "Disc"
@@ -189,7 +187,9 @@ function TouchButtons.start()
 
 	RunService.RenderStepped:Connect(function()
 		local match = Arena.current()
-		local visible = UserInputService.PreferredInput == Enum.PreferredInput.Touch and Arena.isFighting(match)
+		local visible = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+			and Arena.isFighting(match)
+			and not Hud.isResultShown()
 		if gui.Enabled ~= visible then
 			gui.Enabled = visible
 		end
@@ -206,7 +206,7 @@ function TouchButtons.start()
 				Kit.showCooldown(button.view)
 				if button.lit ~= button.down then
 					button.lit = button.down
-					button.view.frame.BackgroundColor3 = if button.down then Kit.PRESSED_COLOR else Kit.PANEL_COLOR
+					button.view.frame.BackgroundColor3 = if button.down then Kit.COLOR.Press else Kit.COLOR.Base
 				end
 			end
 		end

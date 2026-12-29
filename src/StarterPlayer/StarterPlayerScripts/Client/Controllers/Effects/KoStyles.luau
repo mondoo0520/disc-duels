@@ -6,6 +6,7 @@
 export type Spec = {
 	count: number,
 	tint: boolean?, -- recolor with the team color of the attacker
+	solid: boolean?, -- recolor with the given color as it is, without the white core
 	props: { [string]: any }, -- ParticleEmitter properties; Size and Speed are required
 }
 
@@ -79,7 +80,28 @@ end
 
 -- Paper bits thrown up that flutter down.
 function KoStyles.Confetti(look: any): { Spec }
-	local specs: { Spec } = {}
+	local specs: { Spec } = {
+		-- Without a bright first frame the paper alone reads weaker than the free Pop.
+		{
+			count = 1,
+			props = {
+				Texture = SPARKLE,
+				Lifetime = NumberRange.new(0.25),
+				Speed = NumberRange.new(0),
+				Rotation = NumberRange.new(0, 45),
+				Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 6),
+					NumberSequenceKeypoint.new(0.35, 14),
+					NumberSequenceKeypoint.new(1, 6),
+				}),
+				Transparency = NumberSequence.new(0, 1),
+				LightEmission = 1,
+				LightInfluence = 0,
+				Brightness = 2,
+				ZOffset = 1,
+			},
+		},
+	}
 	for _, color in look.colors or PAPER do
 		table.insert(specs, {
 			count = 14,
@@ -95,8 +117,8 @@ function KoStyles.Confetti(look: any): { Spec }
 				RotSpeed = NumberRange.new(-500, 500),
 				Squash = NumberSequence.new(0.5),
 				Size = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 0.4),
-					NumberSequenceKeypoint.new(0.8, 0.4),
+					NumberSequenceKeypoint.new(0, 0.6),
+					NumberSequenceKeypoint.new(0.8, 0.6),
 					NumberSequenceKeypoint.new(1, 0),
 				}),
 				LightInfluence = 0,

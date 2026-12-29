@@ -67,6 +67,10 @@ function MatchState.getPlayer(id: number): Player?
 	return nil
 end
 
+function MatchState.isBot(id: number): boolean
+	return id < 0 and MatchState.getPlayer(id) == nil
+end
+
 local function getBot(id: number): Model?
 	local cached = lastBot[id]
 	if cached and cached.Parent and cached:GetAttribute("BotId") == id then
@@ -119,8 +123,14 @@ function MatchState.canAct(match: Folder, root: BasePart): boolean
 	return MatchState.isLive(match) and root:GetAttribute("KO") ~= true
 end
 
+-- Practice: no sudden death, slow bot discs, and a KO is only a short break.
+function MatchState.isPractice(match: Folder): boolean
+	return match:GetAttribute("Mode") == "Practice"
+end
+
 function MatchState.isSudden(match: Folder): boolean
-	return MatchState.isLive(match) and time() >= (match:GetAttribute("SuddenAt") or math.huge)
+	return not MatchState.isPractice(match)
+		and MatchState.isLive(match) and time() >= (match:GetAttribute("SuddenAt") or math.huge)
 end
 
 function MatchState.isLocalMatch(inst: Instance): boolean

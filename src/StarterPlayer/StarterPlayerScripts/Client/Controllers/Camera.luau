@@ -10,6 +10,9 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local MatchState = (require :: any)(
+	game:GetService("ReplicatedStorage"):WaitForChild("Simulation"):WaitForChild("MatchState")
+)
 local Arena = require(script.Parent.Arena)
 
 local STEP_NAME = "DiscDuelsCamera"
@@ -20,9 +23,36 @@ local BLEND_TIME = 0.25 -- moving in and out of the shoulder view
 local ROUND_PITCH = math.rad(-9) -- puts the center of the screen on the far side of the arena
 local FACE_TIMEOUT = 2
 local SPAWN_RADIUS = 8 -- closer than this the root has been moved to its spawn
+local HOME_TIMEOUT = 4 -- after a match the view waits this long for the character to reach the lobby
+local HOME_RADIUS = 12 -- same as Config.ExitRadius
 local CAST_RADIUS = 0.5
 local CAST_SKIN = 0.05
 local RECOVER_RATE = 8 -- how fast the camera backs off again after a wall pushed it in
+
+-- Result stage: the winner stands at 30% of the screen width, the result panel covers the right side.
+local SHOW_X = -0.4 -- screen position of the winner, -1 left edge .. 1 right edge
+local SHOW_PITCH = math.rad(-6)
+local SHOW_BODY = 5.5 -- character height in studs
+local SHOW_BLEND = 0.6 -- seconds from the fight view to the winner
+local SHOW_TURNS = { 0, 35, -35, 70, -70, 110, -110, 150, -150, 180 } -- degrees around the winner, front first
+local SHOW_CLEAR = 0.98 -- share of the distance that counts as an open view
+-- Share of the screen height the body fills, and how far above the middle it stands (-1..1).
+local SHOW_WIDE = { fill = 0.48, lift = 0 }
+local SHOW_PHONE = { fill = 0.4, lift = 0.14 }
+local PHONE_HEIGHT = 500
+
+-- Shake and punch use only roll and a move along the view line. Both keep the ray through the screen
+-- center, so Controllers.Input reads the same aim as without them, and the default camera drops both.
+local SHAKE_SLOTS = 4
+local SHAKE_ROLL = math.rad(2)
+local SHAKE_MOVE = 0.35 -- studs
+local SHAKE_RATE = 22
+local MAX_SHAKE = 1 -- cap of all running shakes together
+local MAX_SHAKE_TIME = 0.5
+local PUNCH_ROLL = math.rad(2.5)
+local PUNCH_MOVE = 0.8
+local PUNCH_HOLD = 0.07 -- stays at the peak this long: the camera part of the hit stop
+local PUNCH_TIME = 0.25 -- and eases back over this
 
 type Cast = (from: Vector3, move: Vector3) -> number
 type Saved = {
@@ -41,11 +71,116 @@ local facedRound: number? = nil
 local facedCharacter: Model? = nil
 local faceUntil = 0
 
+-- Back in the lobby the view turns to ExitFace once (toward the pads), like faceRound does for a round.
+local homeMatch: Folder? = nil
+local homePos: any = nil
+local homeFace: any = nil
+local homeUntil = 0
+local wasActive = false
+
+-- Result stage. The look direction is picked once, so the view does not jump.
+local shownRound: any = nil
+local shownMatch: Folder? = nil
+local showLook: Vector3? = nil
+local showFrom = CFrame.identity
+local showTime = 0
+
 local wallParams = RaycastParams.new()
 wallParams.FilterType = Enum.RaycastFilterType.Include
 local paramsArena: Instance? = nil
 
+type Shake = { strength: number, startedAt: number, duration: number }
+local shakes: { Shake } = {}
+for index = 1, SHAKE_SLOTS do
+	shakes[index] = { strength = 0, startedAt = 0, duration = 0 }
+end
+local punchDirection = Vector3.zero
+local punchStrength = 0
+local punchAt = 0
+
 local Camera = {}
+
+-- Multiplies every shake and punch. 0 turns them off (settings window).
+Camera.shakeScale = 1
+
+local function shakeLeft(shake: Shake, now: number): number
+	if shake.strength <= 0 then
+		return 0
+	end
+	local left = 1 - (now - shake.startedAt) / shake.duration
+	if left <= 0 then
+		shake.strength = 0
+		return 0
+	end
+	return shake.strength * left * left
+end
+
+local function punchLeft(now: number): number
+	if punchStrength <= 0 then
+		return 0
+	end
+	local left = 1 - math.max(0, now - punchAt - PUNCH_HOLD) / PUNCH_TIME
+	if left <= 0 then
+		punchStrength = 0
+		return 0
+	end
+	return punchStrength * left * left
+end
+
+-- Random rattle. `strength` is 0..1; the weakest running shake gives way when all slots are busy.
+function Camera.addShake(strength: number, duration: number)
+	local now = os.clock()
+	local wanted = math.clamp(strength, 0, 1)
+	local weakest, least = shakes[1], math.huge
+	for _, shake in shakes do
+		local left = shakeLeft(shake, now)
+		if left < least then
+			weakest, least = shake, left
+		end
+	end
+	if wanted > least and duration > 0 then
+		weakest.strength = wanted
+		weakest.startedAt = now
+		weakest.duration = math.min(duration, MAX_SHAKE_TIME)
+	end
+end
+
+-- One shove towards a world direction: sideways tilts the view, forward and back move it. `strength` is 0..1.
+function Camera.addPunch(direction: Vector3, strength: number)
+	local now = os.clock()
+	local wanted = math.clamp(strength, 0, 1)
+	if direction.Magnitude < 1e-3 or wanted <= punchLeft(now) then
+		return
+	end
+	punchDirection = direction.Unit
+	punchStrength = wanted
+	punchAt = now
+end
+
+-- Roll in radians and move along the view line in studs for this moment.
+local function kick(view: CFrame, now: number): (number, number)
+	local scale = math.clamp(Camera.shakeScale, 0, 1)
+	if scale <= 0 then
+		return 0, 0
+	end
+	local total = 0
+	for _, shake in shakes do
+		total += shakeLeft(shake, now)
+	end
+	total = math.min(total, MAX_SHAKE)
+	local roll, move = 0, 0
+	if total > 0 then
+		local t = now % 1000 * SHAKE_RATE
+		roll = math.clamp(math.noise(t, 0.5) * 2, -1, 1) * total * SHAKE_ROLL
+		move = math.clamp(math.noise(t, 7.5) * 2, -1, 1) * total * SHAKE_MOVE
+	end
+	local punch = punchLeft(now)
+	if punch > 0 then
+		roll -= punchDirection:Dot(view.RightVector) * punch * PUNCH_ROLL
+		move += punchDirection:Dot(view.LookVector) * punch * PUNCH_MOVE
+	end
+	return roll * scale, move * scale
+end
 
 -- How far a small sphere can move before it touches the arena.
 local function castArena(from: Vector3, move: Vector3): number
@@ -153,6 +288,92 @@ local function faceRound(match: Folder, slot: number, base: CFrame, focus: Vecto
 	return Camera.facing(base, focus, match:GetAttribute("Face" .. slot)) or base
 end
 
+-- Slot the result stage shows: me when my team won, otherwise ShowcaseSlot (my own slot when unknown).
+function Camera.showcaseSlot(match: Folder, slot: number): number
+	local winner = match:GetAttribute("Winner")
+	if type(winner) == "number" and winner ~= 0 and MatchState.teamOf(match, slot) == winner then
+		return slot
+	end
+	local shown = match:GetAttribute("ShowcaseSlot")
+	if type(shown) == "number" and shown >= 1 and shown <= MatchState.MAX_SLOTS then
+		return if MatchState.idOf(match, shown) ~= 0 then shown else slot
+	end
+	return slot
+end
+
+-- View along `look` with `target` at SHOW_X. Walls move the camera straight towards the target,
+-- which keeps the target at the same place on the screen. Also returns the share of the way that was free.
+function Camera.showcase(target: Vector3, look: Vector3, fov: number, screen: Vector2, cast: Cast): (CFrame, number)
+	local frame = if screen.Y < PHONE_HEIGHT then SHOW_PHONE else SHOW_WIDE
+	local tan = math.tan(math.rad(fov) / 2)
+	local distance = SHOW_BODY / (2 * tan * frame.fill)
+	local rotation = CFrame.lookAlong(Vector3.zero, look)
+	local aspect = screen.X / math.max(1, screen.Y)
+	local move = rotation:VectorToWorldSpace(
+		Vector3.new(-SHOW_X * distance * tan * aspect, -frame.lift * distance * tan, distance)
+	)
+	local free = cast(target, move)
+	local share = free / move.Magnitude
+	return rotation + (target + move * share), share
+end
+
+local function lookFrom(front: Vector3, degrees: number): Vector3
+	local flat = CFrame.Angles(0, math.rad(degrees), 0):VectorToWorldSpace(-front)
+	return flat * math.cos(SHOW_PITCH) + Vector3.yAxis * math.sin(SHOW_PITCH)
+end
+
+-- Camera for the result stage, or nil outside of it or while the winner's character is missing.
+local function resultView(match: Folder?, slot: number?, camera: Camera, dt: number): CFrame?
+	if not match or not slot or match:GetAttribute("Phase") ~= "Result" then
+		shownMatch, showLook = nil, nil
+		return nil
+	end
+	local root: BasePart? = MatchState.getRoot(MatchState.idOf(match, Camera.showcaseSlot(match, slot)))
+	if not root then
+		return nil
+	end
+	local target, fov, screen = root.Position, camera.FieldOfView, camera.ViewportSize
+	local roundId = match:GetAttribute("RoundId")
+	local look = showLook
+	if not look or shownMatch ~= match or shownRound ~= roundId then
+		shownMatch, shownRound = match, roundId
+		showFrom, showTime = camera.CFrame, 0
+		local facing = root.CFrame.LookVector
+		local flat = Vector3.new(facing.X, 0, facing.Z)
+		local front = if flat.Magnitude > 1e-3 then flat.Unit else Vector3.zAxis
+		local best = -1
+		local picked = lookFrom(front, 0)
+		for _, degrees in SHOW_TURNS do
+			local candidate = lookFrom(front, degrees)
+			local _, share = Camera.showcase(target, candidate, fov, screen, castArena)
+			if share > best then
+				best, picked = share, candidate
+			end
+			if share >= SHOW_CLEAR then
+				break
+			end
+		end
+		look = picked
+		showLook = picked
+	end
+	showTime += dt
+	local view = Camera.showcase(target, look :: Vector3, fov, screen, castArena)
+	local t = math.min(1, showTime / SHOW_BLEND)
+	return if t < 1 then showFrom:Lerp(view, 1 - (1 - t) ^ 3) else view
+end
+
+-- The only place that writes the camera. Shake and punch are added to `view` here.
+local function apply(camera: Camera, view: CFrame)
+	local roll, move = kick(view, os.clock())
+	if move < 0 then
+		move = -castArena(view.Position, view.LookVector * move) -- not into the wall behind
+	end
+	if roll ~= 0 or move ~= 0 then
+		view = view * CFrame.new(0, 0, -move) * CFrame.Angles(0, 0, roll)
+	end
+	camera.CFrame = view
+end
+
 local function step(dt: number)
 	local match, slot = Arena.current()
 	local active = match ~= nil and slot ~= nil and match:GetAttribute("Phase") ~= "Closing"
@@ -166,12 +387,42 @@ local function step(dt: number)
 	setArena(if active and match then Arena.model(match) else nil)
 	weight = math.clamp(weight + (if active then dt else -dt) / BLEND_TIME, 0, 1)
 
+	if match and match ~= homeMatch then
+		homeMatch = match
+		homePos, homeFace = match:GetAttribute("ExitPos"), match:GetAttribute("ExitFace")
+	end
+	if wasActive and not active then
+		homeUntil = os.clock() + HOME_TIMEOUT
+	end
+	wasActive = active
+
 	local camera = Workspace.CurrentCamera
 	if not active then
 		facedRound = nil
+		shownMatch, showLook = nil, nil
+	end
+	if not active and camera and os.clock() < homeUntil then
+		local root = Arena.localRoot()
+		if root and typeof(homePos) == "Vector3" then
+			local delta = root.Position - homePos
+			if Vector3.new(delta.X, 0, delta.Z).Magnitude <= HOME_RADIUS then
+				homeUntil = 0
+				local view = Camera.facing(camera.CFrame, camera.Focus.Position, homeFace)
+				if view then
+					apply(camera, view)
+				end
+			end
+		end
 	end
 	if not camera or camera.CameraType ~= Enum.CameraType.Custom or weight <= 0 then
 		pull = 0
+		return
+	end
+
+	local result = resultView(match, slot, camera, dt)
+	if result then
+		pull = 0
+		apply(camera, result)
 		return
 	end
 
@@ -182,7 +433,7 @@ local function step(dt: number)
 	end
 	local pivot, distance, allowed = Camera.shoulder(base, focus, weight, castArena)
 	pull = math.max(distance - allowed, pull * math.exp(-RECOVER_RATE * dt))
-	camera.CFrame = base.Rotation + (pivot - base.LookVector * math.max(0, distance - pull))
+	apply(camera, base.Rotation + (pivot - base.LookVector * math.max(0, distance - pull)))
 end
 
 function Camera.start()

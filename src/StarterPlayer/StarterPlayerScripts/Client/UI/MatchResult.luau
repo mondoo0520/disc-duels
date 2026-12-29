@@ -1,0 +1,494 @@
+--!strict
+-- Match result: the winner showcase first, then the panel with coins, level, rematch and lobby buttons.
+-- The panel only draws what the server sent (MatchResult) and sends back an action name (MatchRequest).
+-- No purchase button here: the double-coins line is plain text.
+
+local GuiService = game:GetService("GuiService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config")) :: any
+local Cosmetics = (require :: any)(Shared:WaitForChild("Defs"):WaitForChild("Cosmetics"))
+local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
+local Kit = require(script.Parent:WaitForChild("Kit")) :: any
+local controllers = script.Parent.Parent:WaitForChild("Controllers")
+local Arena = require(controllers:WaitForChild("Arena")) :: any
+local Camera = require(controllers:WaitForChild("Camera")) :: any
+
+local COLOR = Kit.COLOR
+local TEXT = Kit.TEXT
+local REQUEST_GAP = 0.5 -- the server accepts one request per half second
+local POLL = 0.1
+local LINE_DELAY = 0.12
+local DISC_TURN = 0.7 -- radians per second
+local NONE = "–"
+local LINE_IDS = { "RoundWins", "Played", "Win", "Streak", "Double" }
+local LINE_NAMES = {
+	RoundWins = "라운드 승",
+	Played = "매치 참가",
+	Win = "매치 승",
+	Streak = "연승",
+	Double = "코인 2배 패스",
+}
+
+local lastRequest = -math.huge
+
+local MatchResult = {}
+
+-- Asks the server for "Rematch", "ToLobby" or "Leave". False when it was too soon after the last one.
+function MatchResult.request(action: string): boolean
+	local now = os.clock()
+	if now - lastRequest < REQUEST_GAP then
+		return false
+	end
+	local remote = Shared:WaitForChild("Remotes"):FindFirstChild("MatchRequest")
+	if not remote or not remote:IsA("RemoteEvent") then
+		return false
+	end
+	lastRequest = now
+	remote:FireServer(action)
+	return true
+end
+
+-- ---------------------------------------------------------------- view
+
+local function hugLabel(parent: Instance, name: string, size: number, color: Color3, order: number): TextLabel
+	return Kit.label(parent, name, size, {
+		TextColor3 = color,
+		LayoutOrder = order,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromScale(0, 1),
+	})
+end
+
+local function pairRow(parent: Instance, name: string, height: number, order: number): Frame
+	return Kit.group(parent, name, { Size = UDim2.new(1, 0, 0, height), LayoutOrder = order })
+end
+
+local function sideLabel(parent: Instance, name: string, size: number, right: boolean, color: Color3?): TextLabel
+	return Kit.label(parent, name, size, {
+		TextColor3 = color or COLOR.Text,
+		TextXAlignment = if right then Enum.TextXAlignment.Right else Enum.TextXAlignment.Left,
+	})
+end
+
+local function buildPlate(gui: Instance)
+	local plate = Kit.panel(gui, "Winner")
+	Kit.pad(plate, 20, 20)
+	Kit.place(plate, {
+		pc = { 0.3177, 1, 0, -60, 600, 174, 0.5, 1 },
+		tablet = { 0.3, 1, 0, -30, 430, 131, 0.5, 1 },
+		phone = { 0.264, 1, 0, -7, 330, 100, 0.5, 1 },
+	})
+	local slot = Kit.group(plate, "DiscSlot")
+	Kit.make("UIAspectRatioConstraint", slot, { DominantAxis = Enum.DominantAxis.Height })
+	local disc = Kit.newDiscView(slot)
+	local info = Kit.group(plate, "Info")
+	Kit.onLayout(plate, function(class)
+		local left = if class == "phone" then 132 else 150
+		info.Position = UDim2.fromOffset(left, 0)
+		info.Size = UDim2.new(1, -left, 1, 0)
+	end)
+	Kit.list(info, "Y", 6, { HorizontalAlignment = Enum.HorizontalAlignment.Left })
+	local name = sideLabel(info, "Name", TEXT.Strong, false)
+	name.Size = UDim2.new(1, 0, 0, 34)
+	name.TextTruncate = Enum.TextTruncate.AtEnd
+	local function itemRow(title: string, order: number)
+		local row = Kit.group(info, title, { Size = UDim2.new(1, 0, 0, 30), LayoutOrder = order })
+		Kit.list(row, "X", 10, { HorizontalAlignment = Enum.HorizontalAlignment.Left })
+		hugLabel(row, "Kind", TEXT.Body, COLOR.Sub, 1).Text = title
+		local label = hugLabel(row, "Item", TEXT.Body, COLOR.Text, 2)
+		local rarity = Kit.newRarity(row, TEXT.Small)
+		rarity.frame.LayoutOrder = 3
+		return function(item: any)
+			label.Text = item.name
+			rarity.set(item.rarity)
+		end
+	end
+	local setDisc, setKo = itemRow("원반", 2), itemRow("KO", 3)
+	return {
+		frame = plate,
+		turn = disc.turn,
+		set = function(who: string, discItem: any, koItem: any, color: Color3)
+			name.Text = who
+			disc.set(discItem.look, color)
+			setDisc(discItem)
+			setKo(koItem)
+		end,
+	}
+end
+
+local function buildPanel(gui: Instance)
+	local holder = Kit.group(gui, "Rewards", { Visible = false })
+	Kit.place(holder, {
+		pc = { 1, 0.5, -100, 0, 640, 740 },
+		tablet = { 1, 0.5, -30, 0, 410, 520 },
+		phone = { 1, 0.5, -6, 0, 354, 354 },
+	})
+	local panel = Kit.panel(holder, "Panel", { Size = UDim2.fromScale(1, 1), Active = true })
+	Kit.pad(panel, 24, 20)
+	Kit.list(panel, "Y", 0, { VerticalFlex = Enum.UIFlexAlignment.SpaceBetween })
+
+	local head = pairRow(panel, "Head", 34, 1)
+	sideLabel(head, "Title", TEXT.Strong, false).Text = "이번 판 코인"
+	local clock = sideLabel(head, "Clock", TEXT.Small, true, COLOR.Sub)
+	clock.FontFace = Kit.FONT_SUB
+
+	local lines: { any } = {}
+	for i, id in LINE_IDS do
+		local row = pairRow(panel, id, 28, 1 + i)
+		lines[i] = {
+			id = id,
+			name = sideLabel(row, "Name", TEXT.Body, false),
+			coins = sideLabel(row, "Coins", TEXT.Body, true),
+		}
+	end
+
+	local sum = pairRow(panel, "Total", 50, 10)
+	Kit.make("Frame", sum, { Name = "Line", Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = COLOR.Line })
+	local sumBody = Kit.group(sum, "Body", { Position = UDim2.fromOffset(0, 14), Size = UDim2.new(1, 0, 1, -14) })
+	sideLabel(sumBody, "Name", TEXT.Strong, false).Text = "합계"
+	local total = Kit.newCoins(sumBody, TEXT.Strong)
+	total.frame.AnchorPoint = Vector2.new(1, 0.5)
+	total.frame.Position = UDim2.fromScale(1, 0.5)
+
+	local levelRow = pairRow(panel, "Level", 50, 11)
+	local levelText = pairRow(levelRow, "Text", 26, 1)
+	local level = sideLabel(levelText, "Level", TEXT.Small, false)
+	local gain = sideLabel(levelText, "Gain", TEXT.Small, true, COLOR.Sub)
+	gain.FontFace = Kit.FONT_SUB
+	local meter = Kit.newMeter(levelRow, "Meter", 16)
+	meter.frame.AnchorPoint = Vector2.new(0, 1)
+	meter.frame.Position = UDim2.fromScale(0, 1)
+
+	local buttons = pairRow(panel, "Buttons", 56, 12)
+	local rematch = Kit.newButton(buttons, "Rematch", "재대결", "Main")
+	rematch.button.Size = UDim2.new(0.5, -8, 1, 0)
+	rematch.button.Modal = true -- keeps the mouse free while the panel is up
+	local lobby = Kit.newButton(buttons, "Lobby", "로비로", "Second")
+	lobby.button.AnchorPoint = Vector2.new(1, 0)
+	lobby.button.Position = UDim2.fromScale(1, 0)
+	lobby.button.Size = UDim2.new(0.5, -8, 1, 0)
+	rematch.button.NextSelectionRight = lobby.button
+	lobby.button.NextSelectionLeft = rematch.button
+	Kit.onLayout(buttons, function()
+		buttons.Size = UDim2.new(1, 0, 0, Kit.touch(56))
+	end)
+
+	return {
+		holder = holder,
+		panel = panel,
+		clock = clock,
+		lines = lines,
+		total = total,
+		level = level,
+		gain = gain,
+		meter = meter,
+		rematch = rematch,
+		lobby = lobby,
+	}
+end
+
+-- Everything on screen, hidden. `parent` is the PlayerGui.
+function MatchResult.build(parent: Instance)
+	-- Shade behind the panel only, so the winner on the left stays bright.
+	local back = Kit.newScreen("MatchResultShade", 19, Enum.ScreenInsets.None)
+	local shade = Kit.dim(back, 0)
+	Kit.make("UIGradient", shade, {
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(0.42, 1),
+			NumberSequenceKeypoint.new(0.7, 0.45),
+			NumberSequenceKeypoint.new(1, 0.35),
+		}),
+	})
+	back.Enabled = false
+
+	local gui = Kit.newScreen("MatchResult", 20)
+	gui.Enabled = false
+	local title = Kit.label(gui, "Title", 88)
+	Kit.edge(title)
+	Kit.place(title, {
+		pc = { 0.3177, 0, 0, 74, 700, 115, 0.5, 0 },
+		tablet = { 0.3, 0, 0, 50, 380, 80, 0.5, 0 },
+		phone = { 0.297, 0, 0, 2, 220, 60, 0.5, 0 },
+	})
+	Kit.onLayout(title, function(class)
+		title.TextSize = Kit.textSize(if class == "phone" then TEXT.Huge else 88)
+	end)
+	local final = Kit.label(gui, "Score", TEXT.Title, { RichText = true })
+	Kit.edge(final)
+	Kit.place(final, {
+		pc = { 0.3177, 0, 0, 190, 700, 50, 0.5, 0 },
+		tablet = { 0.3, 0, 0, 130, 380, 36, 0.5, 0 },
+		phone = { 0.297, 0, 0, 62, 220, 30, 0.5, 0 },
+	})
+	local plate = buildPlate(gui)
+	local panel = buildPanel(gui)
+	back.Parent = parent
+	gui.Parent = parent
+	return { back = back, gui = gui, title = title, final = final, plate = plate, panel = panel }
+end
+
+export type Winner = {
+	word: string,
+	color: Color3,
+	mine: number,
+	theirs: number,
+	name: string,
+	disc: any,
+	ko: any,
+	teamColor: Color3,
+}
+
+function MatchResult.drawWinner(refs: any, winner: Winner)
+	refs.title.Text = winner.word
+	refs.title.TextColor3 = winner.color
+	refs.final.Text = string.format(
+		'<font color="#%s">%d</font> : <font color="#%s">%d</font>',
+		COLOR.Mine:ToHex(),
+		winner.mine,
+		COLOR.Enemy:ToHex(),
+		winner.theirs
+	)
+	refs.plate.set(winner.name, winner.disc, winner.ko, winner.teamColor)
+end
+
+local function numberOr(value: any, default: number): number
+	return if type(value) == "number" and value == value then value else default
+end
+
+-- Coins and level from the MatchResult payload. Missing lines are drawn as a dash.
+function MatchResult.drawRewards(panel: any, data: any)
+	local byId: { [string]: any } = {}
+	local filled = false
+	if type(data) == "table" and type(data.lines) == "table" then
+		for _, line in data.lines do
+			if type(line) == "table" and type(line.id) == "string" then
+				byId[line.id] = line
+				filled = true
+			end
+		end
+	end
+	for _, view in panel.lines do
+		local line = byId[view.id]
+		local coins = line and numberOr(line.coins, 0) or 0
+		local count = line and numberOr(line.count, 0) or 0
+		local name: string = (LINE_NAMES :: any)[view.id]
+		if view.id == "RoundWins" and count > 0 then
+			name ..= " " .. count
+		elseif view.id == "Streak" and count > 0 then
+			name = count .. name
+		end
+		local dim = view.id == "Double" and not (type(data) == "table" and data.doubled == true)
+		view.name.Text = name
+		view.coins.Text = if coins > 0 then "+" .. Kit.comma(coins) elseif dim and filled then "+0" else NONE
+		local color = if dim then COLOR.Faint else COLOR.Text
+		view.name.TextColor3, view.coins.TextColor3 = color, color
+	end
+	local total = if type(data) == "table" then numberOr(data.total, 0) else 0
+	panel.total.set(if filled or total > 0 then "+" .. Kit.comma(total) else NONE)
+
+	local xp: any = if type(data) == "table" and type(data.xp) == "table" then data.xp else {}
+	local inLevel, toNext = numberOr(xp.inLevel, 0), math.max(1, numberOr(xp.toNext, 100))
+	panel.level.Text = string.format("레벨 %d", numberOr(xp.level, 1))
+	panel.gain.Text = string.format("+%d 경험치 · %d/%d", numberOr(xp.gain, 0), inLevel, toNext)
+	panel.meter.set(inLevel / toNext)
+end
+
+-- `agreed` of `humans` want a rematch; `mine` is my own answer.
+function MatchResult.drawRematch(panel: any, agreed: number, humans: number, mine: boolean)
+	panel.rematch.set(string.format("재대결 %d/%d", agreed, humans), if mine then "Off" else "Main")
+end
+
+-- Slides the panel in and lets the lines appear from the top.
+function MatchResult.openPanel(panel: any)
+	panel.panel.Position = UDim2.fromOffset(0, 60)
+	panel.holder.Visible = true
+	TweenService:Create(panel.panel, Kit.SLIDE, { Position = UDim2.fromOffset(0, 0) }):Play()
+	for i, view in panel.lines do
+		for _, label in { view.name, view.coins } do
+			label.TextTransparency = 1
+			local info = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0.15 + i * LINE_DELAY)
+			TweenService:Create(label, info, { TextTransparency = 0 }):Play()
+		end
+	end
+end
+
+-- ---------------------------------------------------------------- state
+
+local function numberAttribute(inst: Instance, name: string): number
+	return numberOr(inst:GetAttribute(name), 0)
+end
+
+-- Name and cosmetics of a participant. The equipped ids are on the Player, or on the bot model.
+function MatchResult.describe(match: Folder, slot: number, mySlot: number): (string, any, any)
+	local id = MatchState.idOf(match, slot)
+	local owner: Instance? = MatchState.getPlayer(id)
+	local name = "상대"
+	if owner then
+		name = (owner :: Player).DisplayName
+	else
+		local root: BasePart? = MatchState.getRoot(id)
+		owner = root and root.Parent
+		if owner then
+			local humanoid = owner:FindFirstChildOfClass("Humanoid")
+			name = if humanoid and humanoid.DisplayName ~= "" then humanoid.DisplayName else owner.Name
+		end
+	end
+	if slot == mySlot then
+		name = "나"
+	end
+	return name,
+		Cosmetics.get("Disc", owner and owner:GetAttribute("EquipDisc")),
+		Cosmetics.get("KO", owner and owner:GetAttribute("EquipKO"))
+end
+
+local function readWinner(match: Folder, slot: number): Winner
+	local myTeam = MatchState.teamOf(match, slot)
+	local winner = numberAttribute(match, "Winner")
+	local shown = Camera.showcaseSlot(match, slot)
+	local name, disc, ko = MatchResult.describe(match, shown, slot)
+	return {
+		word = if winner == 0 then "무승부" elseif winner == myTeam then "승리" else "패배",
+		color = if winner == 0 then COLOR.Text elseif winner == myTeam then COLOR.Win else COLOR.Lose,
+		mine = numberAttribute(match, "Score" .. myTeam),
+		theirs = numberAttribute(match, "Score" .. (3 - myTeam)),
+		name = name,
+		disc = disc,
+		ko = ko,
+		teamColor = if MatchState.teamOf(match, shown) == myTeam then COLOR.Mine else COLOR.Enemy,
+	}
+end
+
+local started = false
+local shownMatch: Folder? = nil
+local startedAt = 0 -- server clock
+local panelOpen = false
+local payload: any = nil
+local payloadDrawn = false
+local nextPoll = 0
+local shownSeconds = -1
+local angle = 0
+
+local function close(refs: any)
+	shownMatch = nil
+	panelOpen = false
+	payload = nil -- the match name stays the same in a rematch
+	if Kit.holdsSelection(refs.gui) then
+		GuiService.SelectedObject = nil
+	end
+	refs.gui.Enabled = false
+	refs.back.Enabled = false
+	refs.panel.holder.Visible = false
+end
+
+local function open(refs: any, match: Folder, slot: number)
+	shownMatch = match
+	panelOpen = false
+	payloadDrawn = false
+	shownSeconds = -1
+	nextPoll = 0
+	local at = numberAttribute(match, "ResultAtClock")
+	startedAt = if at > 0 then at else Workspace:GetServerTimeNow()
+	MatchResult.drawWinner(refs, readWinner(match, slot))
+	refs.panel.holder.Visible = false
+	refs.back.Enabled = false
+	refs.gui.Enabled = true
+	Kit.popIn(refs.title)
+end
+
+local function poll(refs: any, match: Folder, slot: number)
+	local agreed, humans = 0, 0
+	for i = 1, MatchState.MAX_SLOTS do
+		local id = MatchState.idOf(match, i)
+		if id ~= 0 and MatchState.getPlayer(id) then
+			humans += 1
+			if match:GetAttribute("Rematch" .. i) == true then
+				agreed += 1
+			end
+		end
+	end
+	MatchResult.drawRematch(refs.panel, agreed, humans, match:GetAttribute("Rematch" .. slot) == true)
+
+	-- A gamepad needs a selected button to start from.
+	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad and not GuiService.MenuIsOpen then
+		local selected = GuiService.SelectedObject
+		if not selected or not selected.Selectable or not Kit.holdsSelection(refs.gui) then
+			local rematch = refs.panel.rematch.button
+			GuiService.SelectedObject = if rematch.Selectable then rematch else refs.panel.lobby.button
+		end
+	end
+end
+
+local function update(refs: any, dt: number)
+	local match, slot = Arena.current()
+	if not match or not slot or match:GetAttribute("Phase") ~= "Result" then
+		if shownMatch then
+			close(refs)
+		end
+		return
+	end
+	if match ~= shownMatch then
+		open(refs, match, slot)
+	end
+	angle = (angle + dt * DISC_TURN) % (2 * math.pi)
+	refs.plate.turn(angle)
+
+	local now = Workspace:GetServerTimeNow()
+	if not panelOpen then
+		if now - startedAt < Config.ResultShowcaseTime then
+			return
+		end
+		panelOpen = true
+		MatchResult.drawRewards(refs.panel, nil)
+		refs.back.Enabled = true
+		MatchResult.openPanel(refs.panel)
+	end
+	if payload and not payloadDrawn and payload.matchName == match.Name then
+		payloadDrawn = true
+		MatchResult.drawRewards(refs.panel, payload)
+	end
+	local endsAt = numberAttribute(match, "ResultEndsAtClock")
+	local seconds = if endsAt > 0 then math.max(0, math.ceil(endsAt - now)) else 0
+	if seconds ~= shownSeconds then
+		shownSeconds = seconds
+		refs.panel.clock.Text = if endsAt > 0 then string.format("%d초 뒤 로비로", seconds) else ""
+	end
+	if os.clock() >= nextPoll then
+		nextPoll = os.clock() + POLL
+		poll(refs, match, slot)
+	end
+end
+
+function MatchResult.start()
+	if started then
+		return
+	end
+	started = true
+	local refs = MatchResult.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
+	refs.panel.rematch.onPress(function()
+		MatchResult.request("Rematch")
+	end)
+	refs.panel.lobby.onPress(function()
+		MatchResult.request("ToLobby")
+	end)
+	RunService.RenderStepped:Connect(function(dt: number)
+		update(refs, dt)
+	end)
+
+	local remote = Shared:WaitForChild("Remotes"):WaitForChild("MatchResult") :: RemoteEvent
+	remote.OnClientEvent:Connect(function(data: any)
+		if type(data) == "table" then
+			payload = data
+			payloadDrawn = false
+		end
+	end)
+end
+
+return MatchResult

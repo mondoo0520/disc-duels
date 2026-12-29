@@ -1,7 +1,8 @@
 --!strict
--- Match lifecycle: arena clone, discs, match folder, phases, score, cleanup.
--- Runs outside the simulation. It writes only the match folder and never touches a
--- character or a disc after parenting it; the simulation reads the folder and does that.
+-- Match lifecycle: phases, score, result stage, rematch, practice, cleanup.
+-- Runs outside the simulation. It writes only the match folder and never touches a living
+-- character or a flying disc; the simulation reads the folder and does that.
+-- Decisions are in MatchRules, instances are made by MatchBuilder, listeners are kept by MatchHooks.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,12 +12,16 @@ local ServerStorage = game:GetService("ServerStorage")
 local BotBrain = require(script.Parent.BotBrain)
 local BotService = require(script.Parent.BotService)
 local Config = require(ReplicatedStorage.Shared.Config)
+local MatchBuilder = require(script.Parent.MatchBuilder)
+local MatchHooks = require(script.Parent.MatchHooks)
+local MatchRules = require(script.Parent.MatchRules)
 local MatchState = require(ReplicatedStorage.Simulation.MatchState)
+local RateLimit = require(script.Parent.RateLimit)
 
-local SLOT_COUNT = 4
 local READY_PER_SECOND = 2
+local REQUEST_INTERVAL = 0.5
 local MAX_NAME_LENGTH = 20
-local DEFAULT_ARENA = "Arena1"
+local PRACTICE_ARENA = "Open"
 
 type Participant = {
 	slot: number,
@@ -28,7 +33,9 @@ type Participant = {
 	humanoid: Humanoid,
 	ready: boolean,
 	gone: boolean,
+	agreed: boolean, -- pressed Rematch in this result stage
 	missSeen: number, -- last ParryMissSeq that was logged
+	koSeen: number, -- last KOSeq that was counted (practice)
 }
 
 type Match = {
@@ -36,10 +43,10 @@ type Match = {
 	arenaIndex: number,
 	folder: Folder,
 	arena: Model,
-	discs: { BasePart },
-	parrySeen: { number }, -- last logged ParrySeq, same order as discs
+	discs: { BasePart }, -- shared with the bot brains
+	parrySeen: { [BasePart]: number }, -- last logged ParrySeq
 	participants: { Participant },
-	mode: string,
+	mode: MatchRules.Mode,
 	isBotMatch: boolean,
 	phase: string,
 	roundId: number,
@@ -50,37 +57,23 @@ type Match = {
 	firstLiveAt: number, -- 0 until the first round starts
 	deadline: number, -- time() at which the current waiting phase ends
 	extended: boolean, -- the load timeout was already extended once
+	resultEndsAt: number, -- server clock, like ResultEndsAtClock
 	exitPos: Vector3,
 }
 
 type RateWindow = { startedAt: number, count: number }
 
-export type ResultParticipant = {
-	id: number,
-	slot: number,
-	team: number,
-	isBot: boolean,
-	gone: boolean, -- left the match
-	ko: boolean, -- knocked out in the last round
-	koBySlot: number, -- slot whose attack did it, 0 when none (or a forced KO)
-	koBounces: number, -- wall bounces of that attack
+type Body = { character: Model, root: BasePart, humanoid: Humanoid }
+
+export type StartOptions = {
+	mode: MatchRules.Mode,
+	people: { { player: Player, team: number } },
+	botLevel: number?, -- fills the empty slots; without it every slot needs a person
+	brain: boolean?, -- false: bots only stand
+	arenaName: string?, -- random without it
 }
 
--- Handed to onRoundEnded and onMatchEnded. Frozen, because all listeners share it.
-export type Result = {
-	matchName: string,
-	mode: string, -- "1v1"
-	isBotMatch: boolean,
-	roundId: number, -- the round that ended, or the last one of the match
-	winner: number, -- team, 0 for a draw or a cancelled match
-	scores: { number },
-	participants: { ResultParticipant },
-	duration: number, -- seconds since this round (or the first round of the match) went live
-	forfeit: boolean, -- decided because a team left
-	cancelled: boolean, -- nobody won: load timeout, everyone left, ended by request
-}
-
-type Listener = (result: Result) -> ()
+export type Result = MatchHooks.Result
 
 local MatchService = {}
 
@@ -88,9 +81,10 @@ local matches: { [string]: Match } = {}
 local matchOfPlayer: { [Player]: Match } = {}
 local arenaTaken: { [number]: boolean } = {}
 local readyWindows: { [Player]: RateWindow } = {}
-local roundListeners: { Listener } = {}
-local matchListeners: { Listener } = {}
+local requestLimit = RateLimit.new(REQUEST_INTERVAL)
+local arenaRng = Random.new()
 local nextMatchNumber = 1
+local nextPracticeNumber = 1
 local nextRoundId = 1
 local started = false
 
@@ -119,48 +113,45 @@ local function exitPosition(): Vector3
 	return Vector3.zero
 end
 
+-- Direction people face when they come back: the way the lobby spawn points (toward the pads).
+local function exitFacing(): Vector3
+	local lobby = workspace:FindFirstChild("Lobby")
+	local spawnPart = lobby and lobby:FindFirstChildWhichIsA("SpawnLocation", true)
+	if spawnPart then
+		local look = spawnPart.CFrame.LookVector * Vector3.new(1, 0, 1)
+		if look.Magnitude > 0.01 then
+			return look.Unit
+		end
+	end
+	return Vector3.new(0, 0, -1)
+end
+
 local function setPhase(match: Match, phase: string)
 	match.phase = phase
 	match.folder:SetAttribute("Phase", phase)
 end
 
+local function numberAttribute(inst: Instance, name: string): number
+	local value = inst:GetAttribute(name)
+	return if type(value) == "number" then value else 0
+end
+
 -- Results --------------------------------------------------------------------
 
-local function addListener(list: { Listener }, fn: Listener): () -> ()
-	table.insert(list, fn)
-	return function()
-		local index = table.find(list, fn)
-		if index then
-			table.remove(list, index)
-		end
-	end
+MatchService.onRoundEnded = MatchHooks.onRoundEnded
+MatchService.onMatchEnded = MatchHooks.onMatchEnded
+MatchService.onPracticeEvent = MatchHooks.onPracticeEvent
+MatchService.setResultProvider = MatchHooks.setResultProvider
+
+-- The simulation has already reset this participant for this round, so its KO belongs to it.
+local function isKnockedOut(match: Match, p: Participant): boolean
+	return p.root:GetAttribute("KO") == true and p.root:GetAttribute("RoundSeen") == match.roundId
 end
 
--- Server-only hooks for rewards, quests, streaks, leaderboards and analytics.
--- Both return a function that removes the listener.
-function MatchService.onRoundEnded(fn: Listener): () -> ()
-	return addListener(roundListeners, fn)
-end
-
-function MatchService.onMatchEnded(fn: Listener): () -> ()
-	return addListener(matchListeners, fn)
-end
-
--- Deferred: a listener's error or yield never reaches the match loop.
-local function notify(
-	list: { Listener },
-	match: Match,
-	winner: number,
-	since: number,
-	forfeit: boolean,
-	cancelled: boolean
-)
-	if #list == 0 then
-		return
-	end
-	local participants: { ResultParticipant } = {}
+local function makeResult(match: Match, winner: number, since: number, forfeit: boolean, cancelled: boolean): Result
+	local participants: { MatchHooks.ResultParticipant } = {}
 	for i, p in match.participants do
-		local ko = p.root:GetAttribute("KO") == true and p.root:GetAttribute("RoundSeen") == match.roundId
+		local ko = isKnockedOut(match, p)
 		participants[i] = table.freeze({
 			id = p.id,
 			slot = p.slot,
@@ -168,11 +159,11 @@ local function notify(
 			isBot = p.player == nil,
 			gone = p.gone,
 			ko = ko,
-			koBySlot = if ko then (p.root:GetAttribute("KOBySlot") :: number?) or 0 else 0,
-			koBounces = if ko then (p.root:GetAttribute("KOBounces") :: number?) or 0 else 0,
+			koBySlot = if ko then numberAttribute(p.root, "KOBySlot") else 0,
+			koBounces = if ko then numberAttribute(p.root, "KOBounces") else 0,
 		})
 	end
-	local result: Result = table.freeze({
+	return table.freeze({
 		matchName = match.name,
 		mode = match.mode,
 		isBotMatch = match.isBotMatch,
@@ -184,181 +175,214 @@ local function notify(
 		forfeit = forfeit,
 		cancelled = cancelled,
 	})
-	for _, fn in list do
-		task.defer(fn, result)
+end
+
+local function sendResult(match: Match, result: Result, player: Player, participant: MatchHooks.ResultParticipant)
+	local reward = MatchHooks.rewardFor(result, participant)
+	-- The provider may have yielded past this result stage.
+	if match.phase == "Result" and match.roundId == result.roundId and player.Parent == Players then
+		ReplicatedStorage.Shared.Remotes.MatchResult:FireClient(
+			player,
+			MatchRules.payload(match.name, result.winner, result.scores, participant.team, reward)
+		)
 	end
 end
 
--- Building -------------------------------------------------------------------
+-- Starting -------------------------------------------------------------------
 
-local function floorTop(arena: Model): number
-	local top = -math.huge
-	for _, part in (arena :: any).Floor:GetChildren() do
-		if part:IsA("BasePart") then
-			top = math.max(top, part.Position.Y + part.Size.Y / 2)
-		end
-	end
-	return top
-end
-
-local function countWalls(arena: Model): number
-	local count = 0
-	for _, inst in (arena :: any).Walls:GetDescendants() do
-		if inst:IsA("BasePart") then
-			count += 1
-		end
-	end
-	return count
-end
-
-local function createDisc(slot: number, position: Vector3): BasePart
-	local disc = (ServerStorage.Templates :: any).Disc:Clone() :: BasePart
-	disc.Name = "Disc"
-	disc.CFrame = CFrame.new(position)
-	disc:SetAttribute("OwnerSlot", slot)
-	disc:SetAttribute("AttackSlot", slot)
-	disc:SetAttribute("State", "Held")
-	disc:SetAttribute("Dir", Vector3.new(0, 0, -1))
-	disc:SetAttribute("Speed", 0)
-	disc:SetAttribute("Bounces", 0)
-	disc:SetAttribute("MaxBounces", Config.MaxBounces)
-	disc:SetAttribute("RoundSeen", 0)
-	disc:SetAttribute("ThrowSeq", 0)
-	disc:SetAttribute("BounceSeq", 0)
-	disc:SetAttribute("ParrySeq", 0)
-	disc:SetAttribute("HitSeq", 0)
-	return disc
-end
-
-local function flatLook(cframe: CFrame): Vector3
-	local look = cframe.LookVector * Vector3.new(1, 0, 1)
-	return if look.Magnitude > 0.001 then look.Unit else Vector3.new(0, 0, -1)
-end
-
--- Starts a 1v1 against a bot. Difficulty 1..3 (default 1); with brain = false the bot only stands.
--- Returns the match name, or nil and a reason.
-function MatchService.startBotMatch(player: Player, difficulty: number?, brain: boolean?): (string?, string?)
-	if not started then
-		return nil, "service not started"
-	end
-	if matchOfPlayer[player] then
-		return nil, "already in a match"
-	end
+local function bodyOf(player: Player): Body?
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if
-		not (character and character:IsDescendantOf(workspace))
-		or not (root and root:IsA("BasePart"))
-		or not (humanoid and humanoid.Health > 0)
+		character
+		and character:IsDescendantOf(workspace)
+		and root
+		and root:IsA("BasePart")
+		and humanoid
+		and humanoid.Health > 0
 	then
-		return nil, "character not ready"
+		return { character = character, root = root, humanoid = humanoid }
 	end
-	local arenaTemplate = ServerStorage.Arenas:FindFirstChild(DEFAULT_ARENA)
-	if not (arenaTemplate and arenaTemplate:IsA("Model")) or not BotService.hasTemplate() then
-		return nil, "missing template"
+	return nil
+end
+
+local function findArena(mode: MatchRules.Mode, wanted: string?): Model?
+	local name = wanted
+	if not name and mode == "Practice" then
+		name = PRACTICE_ARENA
+	elseif not name then
+		local list = {}
+		for _, template in ServerStorage.Arenas:GetChildren() do
+			if template:IsA("Model") then
+				table.insert(list, { name = template.Name, enabled = template:GetAttribute("Enabled") ~= false })
+			end
+		end
+		name = MatchRules.pickArena(list, arenaRng)
+	end
+	local template = if name then ServerStorage.Arenas:FindFirstChild(name) else nil
+	return if template and template:IsA("Model") then template else nil
+end
+
+local function hasBotTeam(participants: { Participant }): boolean
+	local people1, people2 = false, false
+	for _, p in participants do
+		if p.player then
+			people1 = people1 or p.team == 1
+			people2 = people2 or p.team == 2
+		end
+	end
+	return not (people1 and people2)
+end
+
+-- Bot accents show the team as the people see it. With people on both sides one color would be wrong
+-- for half of them, so the bots stay neutral then.
+local function accentFor(team: number, people: { { player: Player, team: number } }): Color3?
+	local homeTeam = people[1].team
+	for _, person in people do
+		if person.team ~= homeTeam then
+			return nil
+		end
+	end
+	return if team == homeTeam then Config.TeamColorMine else Config.TeamColorEnemy
+end
+
+function MatchService.isInMatch(player: Player): boolean
+	return matchOfPlayer[player] ~= nil
+end
+
+-- Starts a match of any mode. Returns its name, or nil and a reason. Never yields.
+function MatchService.startMatch(options: StartOptions): (string?, string?)
+	if not started then
+		return nil, "service not started"
+	end
+	local mode, people = options.mode, options.people
+	if not MatchRules.isMode(mode) then
+		return nil, "unknown mode"
+	end
+	if #people == 0 or (mode == "Practice" and (#people ~= 1 or people[1].team ~= 1)) then
+		return nil, "wrong number of people"
+	end
+	local bodies: { Body } = {}
+	local teams: { number } = {}
+	for i, person in people do
+		if matchOfPlayer[person.player] then
+			return nil, "already in a match"
+		end
+		local body = bodyOf(person.player)
+		if not body then
+			return nil, "character not ready"
+		end
+		bodies[i] = body
+		teams[i] = person.team
+	end
+	local assigned = MatchRules.assignSlots(mode, teams)
+	if not assigned then
+		return nil, "too many people on one team"
+	end
+	local slots = MatchRules.slotsOf(mode)
+	local isPractice = mode == "Practice"
+	local needsBots = #people < #slots
+	if needsBots and not isPractice and options.botLevel == nil then
+		return nil, "not enough people"
+	end
+	if needsBots and not BotService.hasTemplate() then
+		return nil, "missing bot template"
+	end
+	local template = findArena(mode, options.arenaName)
+	if not template then
+		return nil, "no such arena"
 	end
 	local arenaIndex = freeArenaIndex()
 	if not arenaIndex then
 		return nil, "all arenas are in use"
 	end
 
-	local name = "M" .. nextMatchNumber
-	nextMatchNumber += 1
-
-	local arena = arenaTemplate:Clone()
-	arena.Name = name
-	arena.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	local name: string
+	if isPractice then
+		name = "P" .. nextPracticeNumber
+		nextPracticeNumber += 1
+	else
+		name = "M" .. nextMatchNumber
+		nextMatchNumber += 1
+	end
 	local center = Config.ArenaOrigin + Vector3.new((arenaIndex - 1) * Config.ArenaSpacing, 0, 0)
-	arena:PivotTo(CFrame.new(center))
-	local groundY = floorTop(arena)
-	local discY = groundY + Config.DiscHeight
+	local layout = MatchBuilder.arena(template, name, center, isPractice)
 
-	local folder = Instance.new("Folder")
-	folder.Name = name
-	local spawnPositions: { Vector3 } = {}
-	local faces: { Vector3 } = {}
-	for slot = 1, SLOT_COUNT do
-		local marker = (arena :: any).Spawns["Spawn" .. slot]
-		local cframe: CFrame = if marker:IsA("Attachment") then marker.WorldCFrame else marker.CFrame
-		spawnPositions[slot] = Vector3.new(cframe.X, groundY + Config.RootHeight, cframe.Z)
-		faces[slot] = flatLook(cframe)
-		folder:SetAttribute("Spawn" .. slot, spawnPositions[slot])
-		folder:SetAttribute("Face" .. slot, faces[slot])
-		folder:SetAttribute("Slot" .. slot, 0)
-		folder:SetAttribute("Team" .. slot, 0)
+	local participants: { Participant } = {}
+	local bots: { Participant } = {}
+	local botNames = BotService.pickNames(#slots)
+	for _, slot in slots do
+		local team = MatchRules.teamOfSlot(slot)
+		local index = table.find(assigned, slot)
+		if index then
+			local player, body = people[index].player, bodies[index]
+			table.insert(participants, {
+				slot = slot,
+				team = team,
+				id = player.UserId,
+				player = player,
+				character = body.character,
+				root = body.root,
+				humanoid = body.humanoid,
+				ready = false,
+				gone = false,
+				agreed = false,
+				missSeen = numberAttribute(body.root, "ParryMissSeq"), -- keeps counting across matches
+				koSeen = numberAttribute(body.root, "KOSeq"),
+			})
+		else
+			local bot, botId = BotService.create(
+				CFrame.lookAlong(layout.spawns[slot], layout.faces[slot]),
+				if isPractice then nil else botNames[slot],
+				accentFor(team, people)
+			)
+			local participant: Participant = {
+				slot = slot,
+				team = team,
+				id = botId,
+				player = nil,
+				character = bot,
+				root = (bot :: any).HumanoidRootPart,
+				humanoid = (bot :: any).Humanoid,
+				ready = true,
+				gone = false,
+				agreed = true,
+				missSeen = 0,
+				koSeen = 0,
+			}
+			table.insert(participants, participant)
+			table.insert(bots, participant)
+		end
 	end
 
-	local bot, botId = BotService.create(CFrame.lookAlong(spawnPositions[2], faces[2]))
-	local participants: { Participant } = {
-		{
-			slot = 1,
-			team = 1,
-			id = player.UserId,
-			player = player,
-			character = character,
-			root = root,
-			humanoid = humanoid,
-			ready = false,
-			gone = false,
-			missSeen = (root:GetAttribute("ParryMissSeq") :: number?) or 0, -- keeps counting across matches
-		},
-		{
-			slot = 2,
-			team = 2,
-			id = botId,
-			player = nil,
-			character = bot,
-			root = (bot :: any).HumanoidRootPart,
-			humanoid = (bot :: any).Humanoid,
-			ready = true,
-			gone = false,
-			missSeen = 0,
-		},
-	}
-
-	local discsModel = Instance.new("Model")
-	discsModel.Name = "Discs"
-	discsModel.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
-	local discs: { BasePart } = {}
-	local parrySeen: { number } = {}
-	for _, p in participants do
-		folder:SetAttribute("Slot" .. p.slot, p.id)
-		folder:SetAttribute("Team" .. p.slot, p.team)
-		local at = spawnPositions[p.slot]
-		local disc = createDisc(p.slot, Vector3.new(at.X, discY, at.Z))
-		disc.Parent = discsModel
-		table.insert(discs, disc)
-		table.insert(parrySeen, 0)
+	local seats: { MatchBuilder.Seat } = {}
+	for i, p in participants do
+		seats[i] = { slot = p.slot, team = p.team, id = p.id }
 	end
-	discsModel.Parent = folder
-
+	local botLevel = BotBrain.sanitizeDifficulty(options.botLevel)
 	local roundId = takeRoundId()
 	local exitPos = exitPosition()
-	folder:SetAttribute("RoundId", roundId)
-	folder:SetAttribute("LiveAt", 0)
-	folder:SetAttribute("SuddenAt", 0)
-	folder:SetAttribute("LiveAtClock", 0)
-	folder:SetAttribute("SuddenAtClock", 0)
-	folder:SetAttribute("ExitPos", exitPos)
-	folder:SetAttribute("Score1", 0)
-	folder:SetAttribute("Score2", 0)
-	folder:SetAttribute("DiscY", discY)
-	folder:SetAttribute("WallCount", countWalls(arena))
-	folder:SetAttribute("Winner", 0)
-	local botLevel = BotBrain.sanitizeDifficulty(difficulty)
-	folder:SetAttribute("BotLevel", botLevel)
-
+	local folder, discs = MatchBuilder.folder(
+		name,
+		mode,
+		layout,
+		seats,
+		roundId,
+		exitPos,
+		if #bots > 0 and not isPractice then botLevel else nil,
+		exitFacing()
+	)
 	local match: Match = {
 		name = name,
 		arenaIndex = arenaIndex,
 		folder = folder,
-		arena = arena,
+		arena = layout.arena,
 		discs = discs,
-		parrySeen = parrySeen,
+		parrySeen = {},
 		participants = participants,
-		mode = "1v1",
-		isBotMatch = true,
+		mode = mode,
+		isBotMatch = hasBotTeam(participants),
 		phase = "Loading",
 		roundId = roundId,
 		scores = { 0, 0 },
@@ -368,40 +392,70 @@ function MatchService.startBotMatch(player: Player, difficulty: number?, brain: 
 		firstLiveAt = 0,
 		deadline = time() + Config.LoadTimeout,
 		extended = false,
+		resultEndsAt = 0,
 		exitPos = exitPos,
 	}
-	setPhase(match, "Loading")
 	matches[name] = match
-	matchOfPlayer[player] = match
 	arenaTaken[arenaIndex] = true
+	for _, person in people do
+		matchOfPlayer[person.player] = match
+	end
 
 	-- The match folder goes in last: once it exists, the simulation moves people in.
-	arena.Parent = workspace.Arenas
-	BotService.place(bot)
+	layout.arena.Parent = workspace.Arenas
+	for _, p in bots do
+		BotService.place(p.character)
+	end
 	folder.Parent = workspace.Matches
-	BotService.startBrain({
-		botId = botId,
-		slot = 2,
-		folder = folder,
-		walls = (arena :: any).Walls,
-		center = center,
-		spawnAt = spawnPositions[2],
-		discs = discs,
-		difficulty = botLevel,
-		enabled = brain ~= false,
-	})
+	for _, p in bots do
+		BotService.startBrain({
+			botId = p.id,
+			slot = p.slot,
+			folder = folder,
+			walls = (layout.arena :: any).Walls,
+			center = center,
+			spawnAt = layout.spawns[p.slot],
+			discs = discs,
+			difficulty = botLevel,
+			enabled = options.brain ~= false,
+			trainer = isPractice,
+		})
+	end
 
-	print(`[DD] {name} start: slot1={player.UserId} slot2={botId} arena={DEFAULT_ARENA}`)
+	local line = {}
+	for _, p in participants do
+		table.insert(line, `slot{p.slot}={p.id}`)
+	end
+	local what = if isPractice then "practice start" else "start"
+	print(`[DD] {name} {what}: {table.concat(line, " ")} arena={template.Name} mode={mode}`)
 	return name, nil
+end
+
+-- One person against bots; in 2v2 one of the bots is a teammate.
+function MatchService.startBotMatch(
+	player: Player,
+	difficulty: number?,
+	brain: boolean?,
+	arenaName: string?,
+	mode: MatchRules.Mode?
+): (string?, string?)
+	return MatchService.startMatch({
+		mode = mode or "1v1",
+		people = { { player = player, team = 1 } },
+		botLevel = BotBrain.sanitizeDifficulty(difficulty),
+		brain = brain,
+		arenaName = arenaName,
+	})
 end
 
 -- Phases ---------------------------------------------------------------------
 
-local function beginRound(match: Match, extraDelay: number)
+-- Writes everything in one go: the simulation must never see a new RoundId with an old LiveAt.
+local function beginRound(match: Match, delay: number)
 	local now = time()
 	local clockOffset = workspace:GetServerTimeNow() - now
-	local liveAt = now + extraDelay + Config.Countdown
-	local suddenAt = liveAt + Config.SuddenDeathAfter
+	local liveAt = now + delay
+	local suddenAt = if match.mode == "Practice" then math.huge else liveAt + Config.SuddenDeathAfter
 	match.liveAt = liveAt
 	match.liveLogged = false
 	match.suddenLogged = false
@@ -422,26 +476,106 @@ local function beginClosing(match: Match)
 	setPhase(match, "Closing")
 end
 
+local function countPeople(match: Match): number
+	local count = 0
+	for _, p in match.participants do
+		if p.player and not p.gone then
+			count += 1
+		end
+	end
+	return count
+end
+
+-- Clients read these once, when the phase changes: the phase goes last.
+local function beginResult(match: Match, winner: number)
+	local knockouts: { MatchRules.Knockout } = {}
+	for i, p in match.participants do
+		p.agreed = p.player == nil
+		match.folder:SetAttribute("Rematch" .. p.slot, false)
+		local ko = isKnockedOut(match, p)
+		knockouts[i] = {
+			slot = p.slot,
+			team = p.team,
+			present = not p.gone,
+			koBySlot = if ko then numberAttribute(p.root, "KOBySlot") else 0,
+			koAt = if ko then numberAttribute(p.root, "KOAt") else 0,
+		}
+	end
+	local now = workspace:GetServerTimeNow()
+	match.resultEndsAt = now + Config.ResultTime
+	match.folder:SetAttribute("ShowcaseSlot", MatchRules.showcaseSlot(winner, knockouts))
+	match.folder:SetAttribute("ResultAtClock", now)
+	match.folder:SetAttribute("ResultEndsAtClock", match.resultEndsAt)
+	setPhase(match, "Result")
+end
+
 local function finish(match: Match, winner: number, forfeit: boolean)
 	match.folder:SetAttribute("Winner", winner)
 	print(`[DD] {match.name} over: team {winner} wins {match.scores[1]}-{match.scores[2]}`)
-	beginClosing(match)
-	notify(matchListeners, match, winner, match.firstLiveAt, forfeit, false)
+	local result = makeResult(match, winner, match.firstLiveAt, forfeit, false)
+	if countPeople(match) == 0 then
+		beginClosing(match) -- nobody is there to look at a result
+	else
+		beginResult(match, winner)
+		for i, p in match.participants do
+			if p.player and not p.gone then
+				task.spawn(sendResult, match, result, p.player, result.participants[i])
+			end
+		end
+	end
+	MatchHooks.matchEnded(result)
 end
 
 local function cancel(match: Match, reason: string)
 	print(`[DD] {match.name} cancelled: {reason}`)
 	beginClosing(match)
-	notify(matchListeners, match, 0, match.firstLiveAt, false, true)
+	if match.mode ~= "Practice" then
+		MatchHooks.matchEnded(makeResult(match, 0, match.firstLiveAt, false, true))
+	end
 end
 
-local function decidedWinner(match: Match): number
-	if match.scores[1] >= Config.WinScore then
-		return 1
-	elseif match.scores[2] >= Config.WinScore then
-		return 2
+-- Same folder, same arena, new match for everyone who listens.
+local function beginRematch(match: Match)
+	print(`[DD] {match.name} result: rematch`)
+	for i = #match.participants, 1, -1 do
+		if match.participants[i].gone then
+			table.remove(match.participants, i)
+		end
 	end
-	return 0
+	match.scores = { 0, 0 }
+	match.firstLiveAt = 0
+	match.isBotMatch = hasBotTeam(match.participants)
+	match.roundId = takeRoundId()
+	local folder = match.folder
+	folder:SetAttribute("Score1", 0)
+	folder:SetAttribute("Score2", 0)
+	folder:SetAttribute("Winner", 0)
+	folder:SetAttribute("ShowcaseSlot", 0)
+	folder:SetAttribute("ResultAtClock", 0)
+	folder:SetAttribute("ResultEndsAtClock", 0)
+	for slot = 1, MatchState.MAX_SLOTS do
+		folder:SetAttribute("Rematch" .. slot, false)
+	end
+	beginRound(match, Config.IntroPause + Config.Countdown)
+end
+
+local function leaveResult(match: Match)
+	print(`[DD] {match.name} result: to lobby`)
+	beginClosing(match)
+end
+
+-- Leaving --------------------------------------------------------------------
+
+local function respawn(match: Match, player: Player, reason: string)
+	warn(`[DD] {match.name} respawning {player.UserId}: {reason}`)
+	task.spawn(function()
+		local ok, err = pcall(function()
+			player:LoadCharacterAsync()
+		end)
+		if not ok then
+			warn("[DD] respawn failed:", err)
+		end
+	end)
 end
 
 local function isGone(p: Participant): boolean
@@ -452,42 +586,80 @@ local function isGone(p: Participant): boolean
 	return not p.root:IsDescendantOf(workspace) or p.humanoid.Health <= 0
 end
 
--- KO only counts when the simulation has already reset this participant for this round.
-local function isOut(match: Match, p: Participant): boolean
-	return p.gone or (p.root:GetAttribute("KO") == true and p.root:GetAttribute("RoundSeen") == match.roundId)
+-- Frees the slot of someone who left or died, so the simulation does not pull their next character
+-- back in. The team attribute stays: a disc they parried must keep its side.
+local function release(match: Match, p: Participant)
+	p.gone = true
+	print(`[DD] {match.name} forfeit: slot{p.slot}={p.id}`)
+	match.folder:SetAttribute("Slot" .. p.slot, 0)
+	for i, disc in match.discs do
+		if disc:GetAttribute("OwnerSlot") == p.slot then
+			table.remove(match.discs, i)
+			match.parrySeen[disc] = nil
+			disc:Destroy()
+			break
+		end
+	end
+	local player = p.player
+	if not player then
+		BotService.remove(p.character)
+		return
+	end
+	if matchOfPlayer[player] == match then
+		matchOfPlayer[player] = nil
+	end
+	-- A new character without a death in between may already stand in the arena.
+	if player.Parent == Players and player.Character and player.Character ~= p.character then
+		respawn(match, player, "character replaced during a match")
+	end
 end
 
--- Marks missing participants. Returns true when a whole team left and the match was closed.
-local function checkForfeit(match: Match): boolean
-	local stay1, stay2 = false, false
+-- Releases missing participants. Returns true when that ended the match.
+-- In 2v2 the others play on, one short, as long as both teams and at least one person remain.
+local function checkMissing(match: Match): boolean
+	local lastTeam = 0
 	for _, p in match.participants do
 		if not p.gone and isGone(p) then
-			p.gone = true
-			print(`[DD] {match.name} forfeit: slot{p.slot}={p.id}`)
-		end
-		if not p.gone then
-			if p.team == 1 then
-				stay1 = true
-			else
-				stay2 = true
-			end
+			release(match, p)
+			lastTeam = p.team
 		end
 	end
-	if stay1 and stay2 then
+	if lastTeam == 0 or match.phase == "Result" then
+		return false -- the result stage counts who is left by itself
+	end
+	if match.mode == "Practice" then
+		beginClosing(match)
+		return true
+	end
+	if match.phase == "Loading" then
+		cancel(match, "someone left while loading")
+		return true
+	end
+	local stay1, stay2 = false, false
+	for _, p in match.participants do
+		if not p.gone then
+			stay1 = stay1 or p.team == 1
+			stay2 = stay2 or p.team == 2
+		end
+	end
+	local people = countPeople(match)
+	if stay1 and stay2 and people > 0 then
 		return false
 	end
-	local decided = decidedWinner(match)
+	local decided = MatchRules.decidedWinner(match.scores, Config.WinScore)
 	if decided ~= 0 then
 		finish(match, decided, false)
-	elseif stay1 then
-		finish(match, 1, true)
-	elseif stay2 then
-		finish(match, 2, true)
-	else
+	elseif not stay1 and not stay2 then
 		cancel(match, "everyone left")
+	elseif stay1 and stay2 then
+		finish(match, 3 - lastTeam, true) -- only bots are left: the last person's team gives up
+	else
+		finish(match, if stay1 then 1 else 2, true)
 	end
 	return true
 end
+
+-- Steps ----------------------------------------------------------------------
 
 local function stepLoading(match: Match)
 	local waiting: Participant? = nil
@@ -499,7 +671,7 @@ local function stepLoading(match: Match)
 		end
 	end
 	if not waiting then
-		beginRound(match, Config.IntroPause)
+		beginRound(match, if match.mode == "Practice" then Config.IntroPause else Config.IntroPause + Config.Countdown)
 		return
 	end
 	if time() < match.deadline then
@@ -515,21 +687,58 @@ local function stepLoading(match: Match)
 	end
 end
 
--- Console lines for parries. Compares counters, so nothing is built on quiet frames.
-local function logParries(match: Match)
-	for i, disc in match.discs do
-		local seq = (disc:GetAttribute("ParrySeq") :: number?) or 0
-		if seq ~= match.parrySeen[i] then
-			match.parrySeen[i] = seq
-			local speed = math.round((disc:GetAttribute("Speed") :: number?) or 0)
-			print(`[DD] {match.name} parry ok: slot {disc:GetAttribute("AttackSlot")} speed {speed}`)
+local function playerInSlot(match: Match, slot: number): Player?
+	for _, p in match.participants do
+		if p.slot == slot and not p.gone then
+			return p.player
+		end
+	end
+	return nil
+end
+
+-- Console lines and practice events for parries. Compares counters, so nothing is built on quiet frames.
+local function watchParries(match: Match)
+	for _, disc in match.discs do
+		local seq = numberAttribute(disc, "ParrySeq")
+		if seq ~= (match.parrySeen[disc] or 0) then
+			match.parrySeen[disc] = seq
+			local slot = numberAttribute(disc, "AttackSlot")
+			print(`[DD] {match.name} parry ok: slot {slot} speed {math.round(numberAttribute(disc, "Speed"))}`)
+			local player = if match.mode == "Practice" then playerInSlot(match, slot) else nil
+			if player then
+				MatchHooks.practiceEvent({ player = player, kind = "Parry" })
+			end
 		end
 	end
 	for _, p in match.participants do
-		local seq = (p.root:GetAttribute("ParryMissSeq") :: number?) or 0
+		local seq = numberAttribute(p.root, "ParryMissSeq")
 		if seq ~= p.missSeen then
 			p.missSeen = seq
-			print(`[DD] {match.name} parry miss: slot {p.slot}`)
+			if not p.gone then
+				print(`[DD] {match.name} parry miss: slot {p.slot}`)
+			end
+		end
+	end
+end
+
+-- Practice has no score: a KO of the bot is only reported, and the simulation revives it.
+local function watchPracticeHits(match: Match)
+	for _, bot in match.participants do
+		if bot.player then
+			continue
+		end
+		local seq = numberAttribute(bot.root, "KOSeq")
+		if seq == bot.koSeen then
+			continue
+		end
+		bot.koSeen = seq
+		local bySlot = numberAttribute(bot.root, "KOBySlot")
+		local player = playerInSlot(match, bySlot)
+		local kind = if player
+			then MatchRules.practiceHit(bySlot, numberAttribute(bot.root, "KOBounces"), bySlot)
+			else nil
+		if player and kind then
+			MatchHooks.practiceEvent({ player = player, kind = kind })
 		end
 	end
 end
@@ -542,14 +751,18 @@ local function stepRound(match: Match)
 		match.liveLogged = true
 		print(`[DD] {match.name} round {match.roundId} live`)
 	end
-	logParries(match)
+	watchParries(match)
+	if match.mode == "Practice" then
+		watchPracticeHits(match)
+		return
+	end
 	if not match.suddenLogged and MatchState.isSudden(match.folder) then
 		match.suddenLogged = true
 		print(`[DD] {match.name} sudden death`)
 	end
 	local out1, out2 = true, true
 	for _, p in match.participants do
-		if not isOut(match, p) then
+		if not (p.gone or isKnockedOut(match, p)) then
 			if p.team == 1 then
 				out1 = false
 			else
@@ -573,20 +786,35 @@ local function stepRound(match: Match)
 	end
 	match.deadline = time() + Config.RoundEndPause
 	setPhase(match, "RoundEnd")
-	notify(roundListeners, match, team, match.liveAt, false, false)
+	MatchHooks.roundEnded(makeResult(match, team, match.liveAt, false, false))
 end
 
 local function stepRoundEnd(match: Match)
 	if time() < match.deadline then
 		return
 	end
-	local winner = decidedWinner(match)
+	local winner = MatchRules.decidedWinner(match.scores, Config.WinScore)
 	if winner ~= 0 then
 		finish(match, winner, false)
 		return
 	end
 	match.roundId = takeRoundId()
-	beginRound(match, 0)
+	beginRound(match, Config.Countdown)
+end
+
+local function stepResult(match: Match)
+	local votes: { MatchRules.Vote } = {}
+	for _, p in match.participants do
+		if not p.gone then
+			table.insert(votes, { team = p.team, isBot = p.player == nil, agreed = p.agreed })
+		end
+	end
+	local decision = MatchRules.resultDecision(votes, workspace:GetServerTimeNow() >= match.resultEndsAt)
+	if decision == "Rematch" then
+		beginRematch(match)
+	elseif decision == "ToLobby" then
+		leaveResult(match)
+	end
 end
 
 local function hasReturned(match: Match, p: Participant): boolean
@@ -602,7 +830,9 @@ local function cleanup(match: Match)
 	arenaTaken[match.arenaIndex] = nil
 	match.folder:Destroy() -- first, so the simulation stops looking at this match
 	for _, p in match.participants do
-		if p.player then
+		if p.gone then
+			continue -- released earlier, and may be in another match by now
+		elseif p.player then
 			matchOfPlayer[p.player] = nil
 		else
 			BotService.remove(p.character)
@@ -613,52 +843,51 @@ end
 
 local function stepClosing(match: Match)
 	local timedOut = time() >= match.deadline
-	local stuck: { Player }? = nil
+	local stuck: { Player } = {}
 	for _, p in match.participants do
 		if not hasReturned(match, p) then
 			if not timedOut then
 				return
 			end
-			local list: { Player } = stuck or {}
-			table.insert(list, p.player :: Player)
-			stuck = list
+			table.insert(stuck, p.player :: Player)
 		end
 	end
 	cleanup(match)
-	if stuck then
+	for _, player in stuck do
 		-- The simulation did not move them in time: respawn in the lobby instead of falling.
-		for _, player in stuck do
-			warn(`[DD] {match.name} respawning {player.UserId}: not returned in time`)
-			task.spawn(function()
-				local ok, err = pcall(function()
-					player:LoadCharacterAsync()
-				end)
-				if not ok then
-					warn("[DD] respawn failed:", err)
-				end
-			end)
-		end
+		respawn(match, player, "not returned in time")
 	end
-	print(`[DD] {match.name} closed: returned to lobby`)
+	print(`[DD] {match.name} {if match.mode == "Practice" then "practice closed" else "closed: returned to lobby"}`)
 end
 
 local function step()
 	for _, match in matches do
 		if match.phase == "Closing" then
 			stepClosing(match)
-		elseif not checkForfeit(match) then
+		elseif not checkMissing(match) then
 			if match.phase == "Loading" then
 				stepLoading(match)
 			elseif match.phase == "Round" then
 				stepRound(match)
 			elseif match.phase == "RoundEnd" then
 				stepRoundEnd(match)
+			elseif match.phase == "Result" then
+				stepResult(match)
 			end
 		end
 	end
 end
 
--- Remote ---------------------------------------------------------------------
+-- Remotes --------------------------------------------------------------------
+
+local function participantOf(match: Match, player: Player): Participant?
+	for _, p in match.participants do
+		if p.player == player and not p.gone then
+			return p
+		end
+	end
+	return nil
+end
 
 local function allowReady(player: Player): boolean
 	local now = os.clock()
@@ -686,23 +915,62 @@ local function onArenaReady(player: Player, matchName: unknown)
 	if not match or match.name ~= matchName or match.phase ~= "Loading" then
 		return
 	end
-	for _, p in match.participants do
-		if p.player == player then
-			p.ready = true
-		end
+	local p = participantOf(match, player)
+	if p then
+		p.ready = true
+	end
+end
+
+local function onMatchRequest(player: Player, action: unknown)
+	if not requestLimit.allow(player, os.clock()) then
+		return
+	end
+	local match = matchOfPlayer[player]
+	local p = if match then participantOf(match, player) else nil
+	if not match or not p or not MatchRules.canRequest(action, match.mode, match.phase) then
+		return
+	end
+	if action == "Rematch" then
+		p.agreed = true -- step() counts the votes
+		match.folder:SetAttribute("Rematch" .. p.slot, true)
+	elseif action == "ToLobby" then
+		leaveResult(match)
+	elseif action == "Leave" then
+		beginClosing(match)
 	end
 end
 
 -- Public ---------------------------------------------------------------------
 
--- Cancels a match and sends everyone back to the lobby.
+-- Stops a match and sends everyone back to the lobby. Before the result stage it counts as cancelled.
 function MatchService.endMatch(matchName: string): boolean
 	local match = matches[matchName]
 	if not match then
 		return false
 	end
-	if match.phase ~= "Closing" then
+	if match.phase == "Result" then
+		leaveResult(match) -- already decided and reported
+	elseif match.phase ~= "Closing" then
 		cancel(match, "ended by request")
+	end
+	return true
+end
+
+-- Debug: ends the result stage as if everybody had chosen this.
+function MatchService.skipResult(matchName: string, choice: "Rematch" | "ToLobby"): boolean
+	local match = matches[matchName]
+	if not match or match.phase ~= "Result" then
+		return false
+	end
+	if choice == "Rematch" then
+		for _, p in match.participants do
+			if not p.gone then
+				p.agreed = true
+				match.folder:SetAttribute("Rematch" .. p.slot, true)
+			end
+		end
+	else
+		leaveResult(match)
 	end
 	return true
 end
@@ -733,10 +1001,16 @@ local function describe(match: Match): string
 		)
 	end
 	for _, p in match.participants do
-		table.insert(parts, `slot{p.slot}={p.id} ready={p.ready} KO={p.root:GetAttribute("KO") == true}`)
+		table.insert(
+			parts,
+			`slot{p.slot}={p.id} ready={p.ready} KO={p.root:GetAttribute("KO") == true}{if p.gone then " gone" else ""}`
+		)
 	end
+	table.insert(parts, `mode={match.mode}`)
 	if match.phase == "Round" then
 		table.insert(parts, string.format("liveIn=%.1f", match.liveAt - time()))
+	elseif match.phase == "Result" then
+		table.insert(parts, string.format("endsIn=%.1f", match.resultEndsAt - workspace:GetServerTimeNow()))
 	end
 	return table.concat(parts, " ")
 end
@@ -761,8 +1035,10 @@ function MatchService.start()
 	end
 	started = true
 	ReplicatedStorage.Shared.Remotes.ArenaReady.OnServerEvent:Connect(onArenaReady)
+	ReplicatedStorage.Shared.Remotes.MatchRequest.OnServerEvent:Connect(onMatchRequest)
 	Players.PlayerRemoving:Connect(function(player: Player)
 		readyWindows[player] = nil -- the match itself notices the missing player in step()
+		requestLimit.forget(player)
 	end)
 	RunService.PostSimulation:Connect(step)
 end

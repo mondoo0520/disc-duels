@@ -32,9 +32,10 @@ local STEP = 1 / Config.StepHz
 local PLAYER_ID, BOT_ID = 7, -1001
 local north, south, east = Vector3.new(0, 0, -1), Vector3.new(0, 0, 1), Vector3.new(1, 0, 0)
 
--- Builds one 1v1 match: slot 1 is a fake player at z = -30, slot 2 a bot at z = 30.
-local function newWorld(isServer: boolean): any
-	local world: any = { now = 1000, input = {}, isServer = isServer }
+-- Builds one match: slot 1 is a fake player at z = -30, slot 2 a bot at z = 30.
+-- `mode` is the match attribute. `id3` and `id4` fill the other two slots (12 studs to the side) for 2v2.
+local function newWorld(isServer: boolean, mode: string?, id3: number?, id4: number?): any
+	local world: any = { now = 1000, input = {}, input3 = {}, isServer = isServer }
 	local space = Instance.new("WorldModel")
 	space.Name = WORLD_NAME
 	space.Parent = ServerStorage.Tests -- casts find nothing in a WorldModel outside the game tree
@@ -76,7 +77,8 @@ local function newWorld(isServer: boolean): any
 		return model, root, humanoid
 	end
 	local playerModel, playerRoot, playerHumanoid = character("Player", space)
-	local botModel, botRoot, botHumanoid = character("Bot", folder("Bots", space))
+	local botFolder = folder("Bots", space)
+	local botModel, botRoot, botHumanoid = character("Bot", botFolder)
 	botModel:SetAttribute("BotId", BOT_ID)
 
 	local match = folder("M1", folder("Matches", space))
@@ -88,10 +90,16 @@ local function newWorld(isServer: boolean): any
 			SuddenAt = world.now + 1 + Config.SuddenDeathAfter,
 			Slot1 = PLAYER_ID,
 			Slot2 = BOT_ID,
-			Slot3 = 0,
-			Slot4 = 0,
+			Slot3 = id3 or 0,
+			Slot4 = id4 or 0,
 			Team1 = 1,
 			Team2 = 2,
+			Team3 = if id3 then 1 else 0,
+			Team4 = if id4 then 2 else 0,
+			Spawn3 = Vector3.new(12, 0, -30),
+			Spawn4 = Vector3.new(12, 0, 30),
+			Face3 = south,
+			Face4 = north,
 			Spawn1 = Vector3.new(0, 0, -30),
 			Spawn2 = Vector3.new(0, 0, 30),
 			Face1 = south,
@@ -102,10 +110,11 @@ local function newWorld(isServer: boolean): any
 	do
 		match:SetAttribute(name, value)
 	end
+	match:SetAttribute("Mode", mode)
 	local discs = Instance.new("Model")
 	discs.Name = "Discs"
 	discs.Parent = match
-	for slot = 1, 2 do
+	for slot = 1, if id4 then 4 else 2 do
 		local disc = Instance.new("Part")
 		disc.Name = "Disc"
 		disc.Anchored = true
@@ -114,29 +123,42 @@ local function newWorld(isServer: boolean): any
 		world["disc" .. slot] = disc
 	end
 
-	local context = {
-		FindFirstChild = function(_self: any, name: string): any
-			return {
-				GetState = function()
-					return world.input[name]
-				end,
-			}
-		end,
-	}
-	local player = {
-		UserId = PLAYER_ID,
-		Character = playerModel,
-		FindFirstChild = function()
-			return context
-		end,
-	}
+	local function fakePlayer(userId: number, model: Model, inputKey: string): any
+		local context = {
+			FindFirstChild = function(_self: any, name: string): any
+				return {
+					GetState = function()
+						return world[inputKey][name]
+					end,
+				}
+			end,
+		}
+		return {
+			UserId = userId,
+			Character = model,
+			FindFirstChild = function()
+				return context
+			end,
+		}
+	end
+	local player = fakePlayer(PLAYER_ID, playerModel, "input")
+	local players = { player }
+	for slot, id in { [3] = id3, [4] = id4 } :: { [number]: number } do
+		local model, root, humanoid = character("Extra" .. slot, if id < 0 then botFolder else space)
+		if id < 0 then
+			model:SetAttribute("BotId", id)
+		else
+			table.insert(players, fakePlayer(id, model, "input" .. slot))
+		end
+		world["root" .. slot], world["humanoid" .. slot] = root, humanoid
+	end
 	local services: any = {
 		Workspace = space,
 		ReplicatedStorage = ReplicatedStorage,
 		Players = {
 			LocalPlayer = player,
 			GetPlayers = function()
-				return { player }
+				return players
 			end,
 		},
 		RunService = {
@@ -185,7 +207,7 @@ local function newWorld(isServer: boolean): any
 
 	world.entry = load(Simulation :: any)
 	world.intents = load(Simulation.ServerIntents)
-	world.match, world.space = match, space
+	world.match, world.space, world.walls = match, space, walls
 	world.root, world.humanoid = playerRoot, playerHumanoid
 	world.botRoot, world.botHumanoid = botRoot, botHumanoid
 
@@ -212,8 +234,8 @@ local function newWorld(isServer: boolean): any
 	return world
 end
 
-local function liveWorld(): any
-	local w = newWorld(true)
+local function liveWorld(mode: string?, id3: number?, id4: number?): any
+	local w = newWorld(true, mode, id3, id4)
 	w.input.AimAction = south
 	w.run(1.1)
 	return w
@@ -453,6 +475,330 @@ do
 	w.tap("ParryAction")
 	w.run(Config.ParryWindow + 0.1)
 	check("client counts no miss", w.root:GetAttribute("ParryMissSeq") == 0)
+	w.space:Destroy()
+end
+
+-- Puts a disc in flight by hand
+local function setFlying(disc: BasePart, attackSlot: number, position: Vector3, dir: Vector3)
+	disc:SetAttribute("State", "Flying")
+	disc:SetAttribute("AttackSlot", attackSlot)
+	disc:SetAttribute("Dir", dir)
+	disc:SetAttribute("Speed", Config.DiscSpeed)
+	disc:SetAttribute("Bounces", 0)
+	disc.CFrame = CFrame.new(position.X, Config.DiscHeight, position.Z)
+end
+
+local PLAYER3_ID, BOT4_ID = 8, -1002
+
+-- 2v2: teammates are safe and cannot parry, someone who is out can do nothing, the others play on
+do
+	local w = liveWorld("2v2", PLAYER3_ID, BOT4_ID)
+	check("2v2 spawns", w.root3.Position.X == 12 and w.root4.Position.Z == 30, w.root3.Position)
+	check("2v2 all can walk", w.humanoid3.WalkSpeed == Config.ArenaWalkSpeed and w.humanoid4.WalkSpeed == Config.ArenaWalkSpeed)
+	w.root3.CFrame = CFrame.new(0, w.root3.Position.Y, -15) -- teammate in the line of fire
+	w.input.ThrowAction = true
+	w.run(STEP)
+	w.input3.ParryAction = true
+	local hit = w.runUntil(function()
+		return w.botRoot:GetAttribute("KO") == true
+	end, 2)
+	check("teammate is not hit", hit and w.root3:GetAttribute("KO") == false and w.root3:GetAttribute("KOSeq") == 0)
+	check("teammate cannot parry it", w.disc1:GetAttribute("ParrySeq") == nil, w.disc1:GetAttribute("ParrySeq"))
+	check("KO is counted once", w.botRoot:GetAttribute("KOSeq") == 1 and w.botRoot:GetAttribute("KOBySlot") == 1)
+	w.input.ThrowAction, w.input3.ParryAction = false, false
+
+	w.intents.setBot(BOT_ID, { move = east, aim = north, throw = true, parry = true, dash = true })
+	w.run(Config.ThrowWindup + 2 * STEP)
+	check("out: no throw", w.disc2:GetAttribute("State") == "Held" and w.disc2:GetAttribute("ThrowSeq") == nil)
+	check(
+		"out: no parry, dash or walk",
+		w.botRoot:GetAttribute("ParryUntil") == 0
+			and w.botRoot:GetAttribute("DashSeq") == 0
+			and w.botHumanoid.WalkSpeed == 0
+	)
+	w.run(Config.PracticeRevive + 1)
+	check("out until the round ends", w.botRoot:GetAttribute("KO") == true)
+
+	-- The bot that is left throws at player 3, who parries it across at bot 2's side
+	w.root3.CFrame = CFrame.new(12, w.root3.Position.Y, -30)
+	w.input3.AimAction = south
+	w.intents.setBot(BOT4_ID, { aim = north, throw = true })
+	w.runUntil(function()
+		return w.disc4:GetAttribute("State") == "Flying" and w.disc4.Position.Z < -30 + Config.ParryRadius + 5
+	end, 3)
+	w.input3.ParryAction = true
+	w.runUntil(function()
+		return w.disc4:GetAttribute("ParrySeq") == 1
+	end, Config.ParryWindow)
+	check("slot 3 parries slot 4", w.disc4:GetAttribute("AttackSlot") == 3 and w.root3:GetAttribute("KO") == false)
+	w.root.CFrame = CFrame.new(12, w.root.Position.Y, -10)
+	local ownerHit = w.runUntil(function()
+		return w.root4:GetAttribute("KO") == true
+	end, 2)
+	check("parried disc counts for the parrying team", ownerHit and w.root4:GetAttribute("KOBySlot") == 3)
+	check("parried disc passes the new teammate", w.root:GetAttribute("KO") == false)
+	w.runUntil(function()
+		return w.disc4:GetAttribute("State") == "Held"
+	end, 2)
+	check("parried disc goes back to its owner", w.disc4:GetAttribute("AttackSlot") == 4 and w.disc4:GetAttribute("State") == "Held")
+	w.space:Destroy()
+end
+
+-- 2v2: the attack of someone who is out is called back, a parried disc belongs to the one who parried
+do
+	local w = liveWorld("2v2", PLAYER3_ID, BOT4_ID)
+	setFlying(w.disc1, 1, Vector3.new(0, 0, 0), south)
+	setFlying(w.disc2, 1, Vector3.new(-10, 0, 0), south)
+	setFlying(w.disc4, 3, Vector3.new(20, 0, 0), north)
+	w.intents.forceKO(PLAYER_ID)
+	w.intents.forceKO(BOT4_ID)
+	w.run(2 * STEP)
+	check("disc of someone out returns", w.disc1:GetAttribute("State") == "Returning", w.disc1:GetAttribute("State"))
+	check("disc they parried returns too", w.disc2:GetAttribute("State") == "Returning")
+	check("owner out, attacker in: flies on", w.disc4:GetAttribute("State") == "Flying")
+	w.runUntil(function()
+		return w.disc1:GetAttribute("State") == "Held" and w.disc2:GetAttribute("State") == "Held"
+	end, 2)
+	check("called back discs reach their owners", w.disc1:GetAttribute("AttackSlot") == 1 and w.disc2:GetAttribute("AttackSlot") == 2)
+	check("nobody was hit by them", w.botRoot:GetAttribute("KO") == false and w.root3:GetAttribute("KO") == false)
+	w.space:Destroy()
+
+	w = liveWorld()
+	setFlying(w.disc1, 1, w.botRoot.Position - south * (Config.HitRadius + 0.5), south)
+	setFlying(w.disc2, 2, w.root.Position - north * (Config.HitRadius + 0.5), north)
+	w.run(STEP)
+	check("both can go out in one step", w.root:GetAttribute("KO") and w.botRoot:GetAttribute("KO"))
+	w.space:Destroy()
+end
+
+-- 2v2 with a person and three bots, everybody fighting for a while
+do
+	local ids = { PLAYER_ID, BOT_ID, -1003, BOT4_ID }
+	local w = liveWorld("2v2", -1003, BOT4_ID)
+	local roots = { w.root, w.botRoot, w.root3, w.root4 }
+	local random = Random.new(5)
+	local badDisc, friendly, rounds, doubleCount = 0, 0, 0, 0
+	local seen = { 0, 0, 0, 0 }
+	for round = 2, 21 do
+		for _ = 1, 240 do
+			for slot = 2, 4 do
+				local foe = roots[(slot % 2) + 1 + 2 * random:NextInteger(0, 1)]
+				w.intents.setBot(ids[slot], {
+					move = Vector3.new(random:NextNumber(-1, 1), 0, random:NextNumber(-1, 1)),
+					aim = (foe.Position - roots[slot].Position).Unit,
+					throw = random:NextNumber() < 0.02,
+					parry = random:NextNumber() < 0.02,
+					dash = random:NextNumber() < 0.01,
+				})
+			end
+			w.input.ThrowAction = random:NextNumber() < 0.05
+			w.input.ParryAction = random:NextNumber() < 0.05
+			w.run(STEP)
+			for slot = 1, 4 do
+				local p = w["disc" .. slot].Position
+				if w["disc" .. slot]:GetAttribute("State") == "Flying" and (math.abs(p.X) > Config.ArenaWidth / 2 or math.abs(p.Z) > Config.ArenaLength / 2) then
+					badDisc += 1
+				end
+				local count = roots[slot]:GetAttribute("KOSeq")
+				if count > seen[slot] then
+					doubleCount += if count > seen[slot] + 1 then 1 else 0
+					friendly += if roots[slot]:GetAttribute("KOBySlot") % 2 == slot % 2 then 1 else 0
+					seen[slot] = count
+				end
+			end
+			local out1 = roots[1]:GetAttribute("KO") and roots[3]:GetAttribute("KO")
+			local out2 = roots[2]:GetAttribute("KO") and roots[4]:GetAttribute("KO")
+			if out1 or out2 then
+				rounds += 1
+				break
+			end
+		end
+		w.match:SetAttribute("RoundId", round)
+		w.match:SetAttribute("LiveAt", w.now + 0.1)
+		w.run(0.2)
+	end
+	check("mixed 2v2 finishes rounds", rounds >= 10, rounds)
+	check("mixed 2v2 has no friendly KO", friendly == 0, friendly)
+	check("mixed 2v2 counts every KO once", doubleCount == 0, doubleCount)
+	check("mixed 2v2 keeps discs inside", badDisc == 0, badDisc)
+	w.space:Destroy()
+end
+
+-- Result: nobody acts, discs are back in hand, nobody is moved. Then a rematch without Loading
+do
+	local w = liveWorld()
+	w.input.AimAction = east
+	w.tap("DashAction")
+	w.tap("ParryAction")
+	w.intents.forceKO(BOT_ID)
+	w.run(0.3)
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup + 2 * STEP)
+	check("before the result a disc flies", w.disc1:GetAttribute("State") == "Flying")
+	setFlying(w.disc2, 2, Vector3.new(0, 0, 0), north)
+	w.disc2:SetAttribute("State", "Returning")
+	w.root.CFrame += Vector3.new(5, 0, 4)
+	local before = w.root.CFrame
+	w.match:SetAttribute("Phase", "Result")
+	w.run(STEP)
+	check(
+		"result takes the discs back at once",
+		w.disc1:GetAttribute("State") == "Held" and w.disc2:GetAttribute("State") == "Held"
+	)
+	w.input.AimAction = north
+	local dashes = w.root:GetAttribute("DashSeq")
+	w.run(Config.DashCooldown)
+	w.tap("DashAction")
+	w.tap("ParryAction")
+	w.tap("ThrowAction")
+	w.intents.forceThrow(PLAYER_ID, south)
+	w.run(0.5)
+	check("result blocks throws", w.disc1:GetAttribute("State") == "Held" and w.root:GetAttribute("ThrowAt") == 0)
+	check("result blocks parry and dash", w.root:GetAttribute("ParryUntil") == 0 and w.root:GetAttribute("DashSeq") == dashes)
+	check("result stops walking", w.humanoid.WalkSpeed == 0 and w.botHumanoid.WalkSpeed == 0)
+	check("result moves nobody", (w.root.Position - before.Position).Magnitude < 0.01, w.root.Position)
+	check("result keeps the facing", w.root.CFrame.LookVector:Dot(before.LookVector) > 0.999, w.root.CFrame.LookVector)
+	check("loser stays down", w.botRoot:GetAttribute("KO") == true)
+
+	w.root:SetAttribute("DashReadyAt", w.now + 100)
+	w.root:SetAttribute("ParryReadyAt", w.now + 100)
+	w.match:SetAttribute("RoundId", 9)
+	w.match:SetAttribute("LiveAt", w.now + 1)
+	w.match:SetAttribute("SuddenAt", w.now + 1 + Config.SuddenDeathAfter)
+	w.match:SetAttribute("Phase", "Round")
+	w.run(STEP)
+	check("rematch: back at the spawns", w.root.Position.X == 0 and w.root.Position.Z == -30, w.root.Position)
+	check("rematch: KO cleared", w.botRoot:GetAttribute("KO") == false and w.botRoot:GetAttribute("KOBySlot") == 0)
+	check("rematch: timers cleared", w.root:GetAttribute("DashReadyAt") == 0 and w.root:GetAttribute("ParryReadyAt") == 0)
+	check("rematch: discs reset", w.disc1:GetAttribute("RoundSeen") == 9 and w.disc1:GetAttribute("State") == "Held")
+	w.tap("ThrowAction")
+	w.run(0.5)
+	check("rematch: countdown locks", w.disc1:GetAttribute("State") == "Held" and w.humanoid.WalkSpeed == 0)
+	check("rematch: countdown facing", w.root.CFrame.LookVector:Dot(south) > 0.999)
+	w.run(0.6)
+	w.input.AimAction = south
+	w.tap("ThrowAction")
+	local hit = w.runUntil(function()
+		return w.botRoot:GetAttribute("KO") == true
+	end, 2)
+	check("rematch: the fight works", hit and w.botRoot:GetAttribute("KOBySlot") == 1)
+	w.space:Destroy()
+
+	w = liveWorld()
+	w.isServer = false
+	setFlying(w.disc1, 1, Vector3.zero, south)
+	w.match:SetAttribute("Phase", "Result")
+	w.run(STEP)
+	check("client takes the disc back too", w.disc1:GetAttribute("State") == "Held")
+	w.space:Destroy()
+end
+
+-- Practice: slow bot disc, revival, no sudden death
+do
+	local w = liveWorld("Practice")
+	w.root.CFrame += Vector3.new(0, 0, 3)
+	w.intents.setBot(BOT_ID, { aim = north, throw = true })
+	w.run(Config.ThrowWindup + 2 * STEP)
+	check("practice bot throws slowly", w.disc2:GetAttribute("Speed") == Config.PracticeDiscSpeed, w.disc2:GetAttribute("Speed"))
+	w.tap("DashAction")
+	w.root.CFrame = CFrame.new(0, w.root.Position.Y, -27)
+	w.runUntil(function()
+		return w.root:GetAttribute("KO") == true
+	end, 3)
+	local koTime = w.now
+	local fellAt = w.root.Position
+	check("practice KO record", w.root:GetAttribute("KOSeq") == 1 and w.root:GetAttribute("KOBySlot") == 2)
+	w.input.ThrowAction = true -- held through the whole break
+	w.run(Config.PracticeRevive - 2 * STEP)
+	check("practice KO lasts", w.root:GetAttribute("KO") == true and w.humanoid.WalkSpeed == 0)
+	w.runUntil(function()
+		return w.root:GetAttribute("KO") == false
+	end, 1)
+	check("revived on time", math.abs(w.now - koTime - Config.PracticeRevive) < 1.5 * STEP, w.now - koTime)
+	check("revived where they fell", (w.root.Position - fellAt).Magnitude < 0.01, w.root.Position)
+	check("revived with fresh timers", w.root:GetAttribute("DashReadyAt") == 0 and w.root:GetAttribute("ParryReadyAt") == 0)
+	check("revival keeps the KO record", w.root:GetAttribute("KOSeq") == 1 and w.root:GetAttribute("KOBySlot") == 2)
+	w.run(0.3)
+	check("a held button does not throw after revival", w.disc1:GetAttribute("State") == "Held")
+	w.input.ThrowAction = false
+	w.run(STEP)
+
+	w.botRoot.CFrame = CFrame.new(4, w.botRoot.Position.Y, 20)
+	w.input.AimAction = ((w.botRoot.Position - w.root.Position) * Vector3.new(1, 0, 1)).Unit
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup)
+	check("a person throws at full speed", w.disc1:GetAttribute("Speed") == Config.DiscSpeed, w.disc1:GetAttribute("Speed"))
+	w.runUntil(function()
+		return w.botRoot:GetAttribute("KO") == true
+	end, 2)
+	check("practice direct hit record", w.botRoot:GetAttribute("KOSeq") == 1 and w.botRoot:GetAttribute("KOBounces") == 0)
+	setFlying(w.disc2, 1, Vector3.new(-10, 0, 0), north)
+	w.disc2:SetAttribute("Speed", 1)
+	w.run(Config.PracticeRevive + 2 * STEP)
+	local at = w.botRoot.Position
+	check("bot is back at its spawn", w.botRoot:GetAttribute("KO") == false and at.X == 0 and at.Z == 30, at)
+	check("revival returns the disc", w.disc2:GetAttribute("State") == "Held" and w.disc2:GetAttribute("AttackSlot") == 2)
+	check("phase is still Round", w.match:GetAttribute("Phase") == "Round")
+
+	w.match:SetAttribute("SuddenAt", w.now - 1)
+	w.runUntil(function()
+		return w.disc1:GetAttribute("State") == "Held"
+	end, 3)
+	w.input.AimAction = east
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup)
+	check(
+		"no sudden death in practice",
+		w.disc1:GetAttribute("MaxBounces") == Config.MaxBounces and w.disc1:GetAttribute("Speed") == Config.DiscSpeed
+	)
+	w.space:Destroy()
+
+	-- Parry in practice: the usual multiplier on the slow disc
+	w = liveWorld("Practice")
+	w.intents.setBot(BOT_ID, { aim = north, throw = true })
+	w.runUntil(function()
+		return w.disc2:GetAttribute("State") == "Flying" and w.disc2.Position.Z < -30 + Config.ParryRadius + 3
+	end, 3)
+	w.tap("ParryAction")
+	w.run(0.1)
+	check(
+		"practice parry speed",
+		w.disc2:GetAttribute("ParrySeq") == 1
+			and math.abs(w.disc2:GetAttribute("Speed") - Config.PracticeDiscSpeed * Config.ParrySpeedMul) < 1e-3,
+		w.disc2:GetAttribute("Speed")
+	)
+	w.space:Destroy()
+end
+
+-- Real casts through the whole simulation: a pillar throws the disc back, a turned block sends it sideways
+do
+	local w = liveWorld()
+	local pillar = Instance.new("Part")
+	pillar.Shape = Enum.PartType.Cylinder
+	pillar.Anchored = true
+	pillar.Size = Vector3.new(10, 4, 4)
+	pillar.CFrame = CFrame.new(0, 5, 0) * CFrame.Angles(0, 0, math.pi / 2)
+	pillar.Parent = w.walls
+	w.tap("ThrowAction")
+	w.runUntil(function()
+		return w.disc1:GetAttribute("BounceSeq") == 1
+	end, 2)
+	check("pillar bounce", w.disc1:GetAttribute("Dir"):Dot(north) > 0.999, w.disc1:GetAttribute("Dir"))
+	check("pillar shields", w.botRoot:GetAttribute("KO") == false)
+	pillar:Destroy()
+	w.space:Destroy()
+
+	w = liveWorld()
+	local slab = Instance.new("Part")
+	slab.Anchored = true
+	slab.Size = Vector3.new(14, 10, 1)
+	slab.CFrame = CFrame.new(0, 5, 0) * CFrame.Angles(0, math.rad(45), 0)
+	slab.Parent = w.walls
+	w.tap("ThrowAction")
+	w.runUntil(function()
+		return w.disc1:GetAttribute("BounceSeq") == 1
+	end, 2)
+	check("slanted bounce", math.abs(w.disc1:GetAttribute("Dir").Z) < 0.01, w.disc1:GetAttribute("Dir"))
 	w.space:Destroy()
 end
 

@@ -8,9 +8,29 @@ local ServerStorage = game:GetService("ServerStorage")
 
 local BotBrain = require(script.Parent.BotBrain)
 local Config = require(ReplicatedStorage.Shared.Config)
+local Cosmetics = require(ReplicatedStorage.Shared.Defs.Cosmetics)
 local EquipService = require(script.Parent.EquipService)
 local MatchState = require(ReplicatedStorage.Simulation.MatchState)
 local ServerIntents = require(ReplicatedStorage.Simulation.ServerIntents)
+
+local COSMETIC_KINDS: { Cosmetics.Kind } = { "Disc", "Trail", "KO" }
+local TRAINER_AIM_INTERVAL = 0.1
+
+-- Made up for this game. "봇" in front, so nobody takes them for a person.
+local NAMES = {
+	"봇 솔방울",
+	"봇 달그락",
+	"봇 휘리릭",
+	"봇 말랑돌",
+	"봇 찌릿콩",
+	"봇 모래톨",
+	"봇 반짝못",
+	"봇 통통이끼",
+	"봇 쿵짝나사",
+	"봇 데굴밤",
+	"봇 삐걱문",
+	"봇 졸린태엽",
+}
 
 export type BrainSetup = {
 	botId: number,
@@ -22,6 +42,7 @@ export type BrainSetup = {
 	discs: { BasePart },
 	difficulty: number,
 	enabled: boolean,
+	trainer: boolean, -- practice: stands still and throws at a fixed pace
 }
 
 type Brain = {
@@ -32,6 +53,8 @@ type Brain = {
 	discs: { BasePart },
 	level: BotBrain.Level,
 	enabled: boolean,
+	trainer: boolean,
+	nextThrowAt: number, -- trainer only
 	acting: boolean, -- false while the bot is told to stand still
 	nextThinkAt: number,
 	memory: BotBrain.Memory,
@@ -45,6 +68,7 @@ type Brain = {
 local BotService = {}
 
 local nextBotId = -1001 -- Studio test clients use small negative UserIds
+local lookRng = Random.new()
 local brains: { [number]: Brain } = {}
 local started = false
 
@@ -53,18 +77,47 @@ function BotService.hasTemplate(): boolean
 	return template ~= nil and template:IsA("Model")
 end
 
+-- A look the player may not own yet: the opponent is the shop window. Defaults only when nothing else exists.
+local function dress(bot: Model)
+	for _, kind in COSMETIC_KINDS do
+		local choices: { string } = {}
+		for _, item in Cosmetics.list(kind) do
+			if item.source ~= "Default" then
+				table.insert(choices, item.id)
+			end
+		end
+		local id = if #choices > 0 then choices[lookRng:NextInteger(1, #choices)] else Cosmetics.defaultId(kind)
+		EquipService.set(bot, kind, id)
+	end
+end
+
+-- `count` different names.
+function BotService.pickNames(count: number): { string }
+	local pool = table.clone(NAMES)
+	lookRng:Shuffle(pool)
+	return table.move(pool, 1, count, 1, {})
+end
+
 -- Returns an unparented bot already standing at `at`. The caller parents it with `place`,
 -- so nothing predicted is written after it enters the world.
-function BotService.create(at: CFrame): (Model, number)
+-- Without a name it keeps the template's; without a color its accents stay neutral.
+function BotService.create(at: CFrame, displayName: string?, accent: Color3?): (Model, number)
 	local bot = (ServerStorage.Templates :: any).Bot:Clone() :: Model
 	local id = nextBotId
 	nextBotId -= 1
 	bot.Name = "Bot" .. tostring(-id - 1000)
 	bot:SetAttribute("BotId", id)
-	-- M2: the test items, to see that an opponent's cosmetics show up.
-	EquipService.set(bot, "Disc", "disc_test")
-	EquipService.set(bot, "Trail", "trail_test")
-	EquipService.set(bot, "KO", "ko_test")
+	dress(bot)
+	if displayName then
+		(bot :: any).Humanoid.DisplayName = displayName
+	end
+	if accent then
+		for _, part in bot:GetDescendants() do
+			if part.Name == "Accent" and part:IsA("BasePart") then
+				part.Color = accent
+			end
+		end
+	end
 	bot:PivotTo(at)
 	return bot, id
 end
@@ -102,6 +155,8 @@ function BotService.startBrain(setup: BrainSetup)
 		discs = setup.discs,
 		level = BotBrain.level(setup.difficulty),
 		enabled = setup.enabled,
+		trainer = setup.trainer,
+		nextThrowAt = 0,
 		acting = false,
 		nextThinkAt = 0,
 		memory = BotBrain.newMemory(),
@@ -182,6 +237,33 @@ local function watchDiscs(brain: Brain): (boolean, Vector3?)
 	return parry, dodge
 end
 
+local function holdsDisc(brain: Brain): boolean
+	for _, disc in brain.discs do
+		if disc:GetAttribute("OwnerSlot") == brain.slot then
+			return disc:GetAttribute("State") == "Held"
+		end
+	end
+	return false
+end
+
+-- Practice: no walking and no parries. Keeps aiming at the player and throws every PracticeThrowEvery.
+local function stepTrainer(brain: Brain, now: number)
+	if now < brain.nextThinkAt then
+		return
+	end
+	brain.nextThinkAt = now + TRAINER_AIM_INTERVAL
+	lookForEnemy(brain)
+	local s, intent = brain.snapshot, brain.intent
+	local enemyPos = s.enemyPos
+	local offset = if enemyPos then (enemyPos - s.myPos) * Vector3.new(1, 0, 1) else Vector3.zero
+	intent.aim = if offset.Magnitude > 0.05 then offset.Unit else nil
+	intent.throw = intent.aim ~= nil and now >= brain.nextThrowAt and holdsDisc(brain)
+	if intent.throw then
+		brain.nextThrowAt = now + Config.PracticeThrowEvery
+	end
+	ServerIntents.setBot(brain.botId, intent)
+end
+
 local function stepBrain(brain: Brain)
 	local root = MatchState.getRoot(brain.botId)
 	if not (brain.enabled and root and MatchState.canAct(brain.folder, root)) then
@@ -196,12 +278,17 @@ local function stepBrain(brain: Brain)
 		brain.acting = true
 		brain.memory = BotBrain.newMemory()
 		brain.nextThinkAt = 0
+		brain.nextThrowAt = now + Config.PracticeThrowEvery
 		brain.intent.move = nil
 		brain.intent.aim = nil
 	end
 	local s, intent = brain.snapshot, brain.intent
 	s.now = now
 	s.myPos = root.Position
+	if brain.trainer then
+		stepTrainer(brain, now)
+		return
+	end
 	local parry, dodge = watchDiscs(brain)
 	local thinks = now >= brain.nextThinkAt
 	if not (thinks or parry or dodge) then

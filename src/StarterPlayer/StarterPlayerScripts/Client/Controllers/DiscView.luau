@@ -35,10 +35,25 @@ local LEVEL_SPEEDS = { 1.1, 1.45 }
 local LEVEL_WIDTH = { 1, 1.45, 2 }
 local LEVEL_BRIGHTNESS = { 1, 1.6, 2.4 }
 
+-- Hit stop: only the drawn disc stands still, then it slides back onto the real one.
+local HIT_STOP = 0.1
+local CATCH_UP = 0.07
+local STOP_SAFE_DISTANCE = 35 -- an enemy attack closer to me than this is never held back
+local REPEAT_TIME = 0.5 -- a rolled back prediction may count the same event again within this
+
+-- Winner showcase: the disc circles over the head of the winner, tilted to show its face.
+local SHOW_SCALE = 1.3
+local SHOW_RADIUS = 2.4
+local SHOW_HEIGHT = 3.6
+local SHOW_TURN = 3.6 -- radians per second
+local SHOW_TILT = CFrame.Angles(math.rad(35), 0, 0)
+local SHOW_LEVEL = 2
+
 local FLAT = CFrame.Angles(0, 0, math.rad(90)) -- cylinder axis is X, stand it up
 local IN_HAND = CFrame.new(0.2, -0.5, 0) * FLAT:Inverse()
 local AT_SIDE = CFrame.new(1.6, -0.6, 0) * FLAT:Inverse()
 
+type Event = { seq: number, shown: number, shownAt: number }
 type View = {
 	rim: Part,
 	halo: Part,
@@ -53,11 +68,16 @@ type View = {
 	threat: boolean,
 	level: number,
 	scale: number,
-	flying: boolean,
-	throwSeq: number,
-	bounceSeq: number,
-	parrySeq: number,
-	hitSeq: number,
+	trailing: boolean,
+	skin: any, -- disc cosmetic
+	lastDir: Vector3?, -- flight direction of the last frame
+	stopAt: Vector3,
+	stopStart: number,
+	stopEnd: number,
+	thrown: Event,
+	bounced: Event,
+	parried: Event,
+	hit: Event,
 }
 
 local DiscView = {}
@@ -72,6 +92,22 @@ local wallParams: RaycastParams? = nil
 local function numberAttribute(inst: Instance, name: string): number
 	local value = inst:GetAttribute(name)
 	return if type(value) == "number" then value else 0
+end
+
+local function newEvent(disc: BasePart, name: string): Event
+	return { seq = numberAttribute(disc, name), shown = -1, shownAt = 0 }
+end
+
+-- True once per counted event, also when a rollback takes the count back and repeats it.
+local function happened(event: Event, seq: number, now: number): boolean
+	local last = event.seq
+	event.seq = seq
+	if seq <= last or (seq == event.shown and now - event.shownAt < REPEAT_TIME) then
+		return false
+	end
+	event.shown = seq
+	event.shownAt = now
+	return true
 end
 
 local function createView(disc: BasePart): View
@@ -119,11 +155,16 @@ local function createView(disc: BasePart): View
 		threat = false,
 		level = 1,
 		scale = 1,
-		flying = false,
-		throwSeq = numberAttribute(disc, "ThrowSeq"),
-		bounceSeq = numberAttribute(disc, "BounceSeq"),
-		parrySeq = numberAttribute(disc, "ParrySeq"),
-		hitSeq = numberAttribute(disc, "HitSeq"),
+		trailing = false,
+		skin = nil,
+		lastDir = nil,
+		stopAt = Vector3.zero,
+		stopStart = 0,
+		stopEnd = 0,
+		thrown = newEvent(disc, "ThrowSeq"),
+		bounced = newEvent(disc, "BounceSeq"),
+		parried = newEvent(disc, "ParrySeq"),
+		hit = newEvent(disc, "HitSeq"),
 	}
 end
 
@@ -184,6 +225,7 @@ local function applyCosmetics(match: Folder, disc: BasePart, view: View)
 	local discItem = Cosmetics.get("Disc", if host then host:GetAttribute("EquipDisc") else nil)
 	if discItem.id ~= view.discId then
 		view.discId = discItem.id
+		view.skin = discItem
 		for _, piece in view.pieces do
 			piece.part:Destroy()
 		end
@@ -235,7 +277,7 @@ local function applyLook(view: View, state: string, friendly: boolean, threat: b
 		elseif friendly then Config.TeamColorMine
 		else Config.TeamColorEnemy
 	local neon = Color3.new(color.R * NEON_DIM, color.G * NEON_DIM, color.B * NEON_DIM)
-	local scale = if state == "Held" then HELD_SCALE else 1
+	local scale = if state == "Held" then HELD_SCALE elseif state == "Showcase" then SHOW_SCALE else 1
 	-- A returning disc is harmless, so it is drawn faded.
 	local transparency = if state == "Hidden" then 1 elseif state == "Returning" then 0.55 else 0
 	local diameter = Config.DiscRadius * 2 * scale
@@ -286,6 +328,36 @@ local function heldCFrame(match: Folder, slot: number): CFrame?
 	return root.CFrame * AT_SIDE
 end
 
+local function showcaseCFrame(match: Folder, slot: number, now: number): CFrame?
+	local root: BasePart? = MatchState.getRoot(MatchState.idOf(match, slot))
+	local camera = Workspace.CurrentCamera
+	if not root or not camera then
+		return nil
+	end
+	local angle = now % 1000 * SHOW_TURN
+	local spot = root.Position
+		+ Vector3.new(math.cos(angle) * SHOW_RADIUS, SHOW_HEIGHT, math.sin(angle) * SHOW_RADIUS)
+	local look = camera.CFrame.LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	local facing = if flat.Magnitude > 1e-3 then CFrame.lookAlong(spot, flat) else CFrame.new(spot)
+	return facing * SHOW_TILT * CFrame.Angles(0, angle, 0)
+end
+
+-- Drawn position of a flying disc: the real one, except during and right after a hit stop.
+local function drawnPosition(view: View, position: Vector3, now: number): Vector3
+	if now < view.stopEnd then
+		return view.stopAt
+	end
+	local t = (now - view.stopEnd) / CATCH_UP
+	return if t < 1 then view.stopAt:Lerp(position, t) else position
+end
+
+local function stopView(view: View, position: Vector3, duration: number, now: number)
+	view.stopAt = position
+	view.stopStart = now
+	view.stopEnd = now + duration
+end
+
 local function placeHalo(view: View, position: Vector3)
 	local base = Config.DiscRadius * 2 * (if view.threat then THREAT_HALO_SCALE else HALO_SCALE)
 	local camera = Workspace.CurrentCamera
@@ -326,35 +398,53 @@ end
 local function updateView(match: Folder, mySlot: number, myRoot: BasePart?, disc: BasePart, view: View): boolean
 	applyCosmetics(match, disc, view)
 
+	local now = os.clock()
 	local state = disc:GetAttribute("State")
 	local flying = state == "Flying" or state == "Returning"
-	-- In flight the color says whose attack it is, otherwise whose disc it is.
-	local slot = numberAttribute(disc, if state == "Flying" then "AttackSlot" else "OwnerSlot")
+	local stopped = flying and now < view.stopEnd
+	local attackSlot, ownerSlot = numberAttribute(disc, "AttackSlot"), numberAttribute(disc, "OwnerSlot")
+	-- In flight the color says whose attack it is, otherwise whose disc it is. A held hit still shows the attack.
+	local slot = if state == "Flying" or stopped then attackSlot else ownerSlot
+	local showcase = not flying and Effects.showcaseSlot(match, mySlot) == ownerSlot
 	local friendly = slot ~= 0 and MatchState.teamOf(match, slot) == MatchState.teamOf(match, mySlot)
 	local threat = state == "Flying" and not friendly and isThreat(match, myRoot, disc)
 
 	local target: CFrame?
 	if flying then
-		target = CFrame.new(disc.Position) * CFrame.Angles(0, (os.clock() * SPIN_SPEED) % (2 * math.pi), 0)
+		local spinAt = if stopped then view.stopStart else now
+		target = CFrame.new(drawnPosition(view, disc.Position, now))
+			* CFrame.Angles(0, (spinAt * SPIN_SPEED) % (2 * math.pi), 0)
+	elseif showcase then
+		target = showcaseCFrame(match, ownerSlot, now)
 	else
 		target = heldCFrame(match, slot)
-		if view.flying then
-			setTrailEnabled(view, false)
-		end
+	end
+	local trailing = target ~= nil and (flying or showcase)
+	if view.trailing and not trailing then
+		setTrailEnabled(view, false)
 	end
 
 	if target then
-		local level = if state == "Flying" then levelOf(numberAttribute(disc, "Speed")) else 1
-		applyLook(view, if flying then state :: string else "Held", friendly, threat, level)
+		local level = if stopped
+			then view.level
+			elseif state == "Flying" then levelOf(numberAttribute(disc, "Speed"))
+			elseif showcase then SHOW_LEVEL
+			else 1
+		local look = if stopped
+			then "Flying"
+			elseif flying then state :: string
+			elseif showcase then "Showcase"
+			else "Held"
+		applyLook(view, look, friendly, threat, level)
 		local jumped = (target.Position - view.rim.Position).Magnitude > SNAP_DISTANCE
 		view.rim.CFrame = target * FLAT
 		for _, piece in view.pieces do
 			piece.part.CFrame = target * (piece.offset.Rotation + piece.offset.Position * view.scale)
 		end
-		if state == "Flying" then
+		if look == "Flying" then
 			placeHalo(view, target.Position)
 		end
-		if flying and (not view.flying or jumped) then
+		if trailing and (not view.trailing or jumped) then
 			view.trail:Clear()
 			if view.decor then
 				view.decor.clear()
@@ -364,28 +454,45 @@ local function updateView(match: Folder, mySlot: number, myRoot: BasePart?, disc
 	else
 		applyLook(view, "Hidden", friendly, false, 1)
 	end
-	view.flying = flying
+	view.trailing = trailing
 
-	local throwSeq = numberAttribute(disc, "ThrowSeq")
-	local bounceSeq = numberAttribute(disc, "BounceSeq")
-	local parrySeq = numberAttribute(disc, "ParrySeq")
-	local hitSeq = numberAttribute(disc, "HitSeq")
-	if throwSeq > view.throwSeq then
-		Audio.play("Throw", disc.Position)
+	local raw = disc:GetAttribute("Dir")
+	local dir = if typeof(raw) == "Vector3" and raw.Magnitude > 1e-3 then raw else Vector3.zAxis
+	local thrown = happened(view.thrown, numberAttribute(disc, "ThrowSeq"), now)
+	local parried = happened(view.parried, numberAttribute(disc, "ParrySeq"), now)
+	local bounced = happened(view.bounced, numberAttribute(disc, "BounceSeq"), now)
+	local hit = happened(view.hit, numberAttribute(disc, "HitSeq"), now)
+	local mine = attackSlot == mySlot
+	local position = disc.Position
+	if thrown then
+		Effects.throwOff(match, mine, position, dir, Effects.teamColor(match, mySlot, attackSlot), view.skin)
 	end
-	if parrySeq > view.parrySeq then
-		Effects.parry(disc.Position, Effects.teamColor(match, mySlot, slot))
-		Audio.play("Parry", disc.Position, 0.9 + 0.12 * view.level)
-	elseif bounceSeq > view.bounceSeq or hitSeq > view.hitSeq then
-		Effects.bounce(disc.Position, view.trail.Color.Keypoints[1].Value)
-		if bounceSeq > view.bounceSeq then
-			Audio.play("Bounce", disc.Position, 0.95 + 0.05 * numberAttribute(disc, "Bounces"))
+	if parried then
+		local root: BasePart? = if attackSlot > 0
+			then MatchState.getRoot(MatchState.idOf(match, attackSlot))
+			else nil
+		local color = Effects.teamColor(match, mySlot, attackSlot)
+		local character = if root then root.Parent else nil
+		local speed = numberAttribute(disc, "Speed")
+		local stop =
+			Effects.parry(mine, ownerSlot == mySlot, character, position, dir, color, view.skin, speed)
+		if friendly or not myRoot or (myRoot.Position - position).Magnitude > STOP_SAFE_DISTANCE then
+			stopView(view, position, stop, now)
 		end
+	elseif bounced and not hit then
+		local turn = dir - (view.lastDir or -dir)
+		local normal = if turn.Magnitude > 0.05 then turn.Unit else dir
+		local color = view.trail.Color.Keypoints[1].Value
+		local bounces, speed = numberAttribute(disc, "Bounces"), numberAttribute(disc, "Speed")
+		Effects.bounce(match, mine, position, normal, color, view.skin, bounces, speed)
 	end
-	view.throwSeq = throwSeq
-	view.bounceSeq = bounceSeq
-	view.parrySeq = parrySeq
-	view.hitSeq = hitSeq
+	if hit and flying then
+		stopView(view, position, HIT_STOP, now)
+	end
+	if state == "Flying" then
+		view.lastDir = dir
+		Effects.setAttack(attackSlot, dir, view.skin)
+	end
 	return threat
 end
 

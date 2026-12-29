@@ -25,12 +25,20 @@ function Rules.windupEnd(now: number): number
 	return now + Config.ThrowWindup
 end
 
--- Speed and bounce limit of a disc thrown now.
-function Rules.throwStats(isSudden: boolean): (number, number)
+-- Speed and bounce limit of a disc thrown now. `isTrainer`: thrown by the practice bot.
+function Rules.throwStats(isSudden: boolean, isTrainer: boolean?): (number, number)
+	if isTrainer then
+		return math.min(Config.PracticeDiscSpeed, Config.MaxDiscSpeed), Config.MaxBounces
+	end
 	if isSudden then
 		return math.min(Config.DiscSpeed * Config.SuddenSpeedMul, Config.MaxDiscSpeed), Config.SuddenMaxBounces
 	end
 	return math.min(Config.DiscSpeed, Config.MaxDiscSpeed), Config.MaxBounces
+end
+
+-- When a participant knocked out at `koAt` is back in practice.
+function Rules.reviveAt(koAt: number): number
+	return koAt + Config.PracticeRevive
 end
 
 -- Returns ParryUntil and ParryReadyAt for a parry pressed now.

@@ -86,6 +86,15 @@ do
 	check("sudden bounces", suddenBounces == Config.SuddenMaxBounces and suddenBounces > bounces, suddenBounces)
 end
 
+-- Practice
+do
+	local speed, bounces = Rules.throwStats(false, true)
+	check("practice bot throw", speed == Config.PracticeDiscSpeed and bounces == Config.MaxBounces, speed)
+	local backAt = Rules.reviveAt(NOW)
+	check("revival time", near(backAt - NOW, Config.PracticeRevive))
+	check("revival is due then", Rules.isDue(backAt, backAt) and not Rules.isDue(backAt - STEP, backAt))
+end
+
 -- Dash
 local endsAt, dashReadyAt = Rules.startDash(NOW)
 check("dash length", near(endsAt - NOW, Config.DashTime))
