@@ -2,6 +2,7 @@
 -- Studio-only test hook: ServerStorage.DD_Debug:Invoke(op, ...), up to five arguments.
 -- Failed calls return false (or nil for StartBotMatch) and a reason.
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -37,6 +38,20 @@ function DebugService.start()
 	local requireAny = require :: any
 	local MatchState = requireAny(simulation:WaitForChild("MatchState"))
 	local ServerIntents = requireAny(simulation:WaitForChild("ServerIntents"))
+
+	-- M4 services are looked up when used, so the hook also works when one of them is missing or broken.
+	local function service(name: string): any
+		local module = script.Parent:FindFirstChild(name)
+		if not module then
+			return nil
+		end
+		local ok, value = pcall(requireAny, module)
+		return if ok then value else nil
+	end
+
+	local function person(userId: any): Player?
+		return if typeof(userId) == "number" then Players:GetPlayerByUserId(userId) else nil
+	end
 
 	local function directionToOpponent(folder: Folder, slot: number): Vector3?
 		local myRoot = MatchState.getRoot(folder:GetAttribute("Slot" .. slot)) :: BasePart?
@@ -190,6 +205,46 @@ function DebugService.start()
 				return false, "no such match"
 			end
 			return true
+		end,
+		-- Coins through the one grant function; reason "Debug" takes no multiplier and is not sent to analytics.
+		GiveCoins = function(userId, amount)
+			local player = person(userId)
+			local rewards = service("RewardService")
+			if not player or typeof(amount) ~= "number" then
+				return false, "need a userId in the server and an amount"
+			elseif not rewards then
+				return false, "RewardService is not there"
+			end
+			return rewards.grant(player, "Debug", amount)
+		end,
+		-- The saved data of one person as JSON text.
+		Profile = function(userId)
+			local player = person(userId)
+			local data = service("DataService")
+			local profile = if player and data then data.get(player) else nil
+			if not profile then
+				return false, "no profile loaded"
+			end
+			local ok, text = pcall(HttpService.JSONEncode, HttpService, profile)
+			return if ok then text else false, if ok then nil else tostring(text)
+		end,
+		ResetProfile = function(userId)
+			local player = person(userId)
+			local data, profiles = service("DataService"), service("Profile")
+			if not player or not data or not profiles then
+				return false, "no such player or no DataService"
+			end
+			return data.update(player, profiles.reset)
+		end,
+		SetLevel = function(userId, level)
+			local player = person(userId)
+			local data, rules = service("DataService"), service("RewardRules")
+			if not player or not data or not rules or typeof(level) ~= "number" then
+				return false, "need a userId in the server and a level"
+			end
+			return data.update(player, function(profile)
+				profile.xp = rules.xpForLevel(level)
+			end)
 		end,
 	}
 

@@ -160,6 +160,7 @@ local function buildPanel(gui: Instance)
 	local levelRow = pairRow(panel, "Level", 50, 11)
 	local levelText = pairRow(levelRow, "Text", 26, 1)
 	local level = sideLabel(levelText, "Level", TEXT.Small, false)
+	level.RichText = true
 	local gain = sideLabel(levelText, "Gain", TEXT.Small, true, COLOR.Sub)
 	gain.FontFace = Kit.FONT_SUB
 	local meter = Kit.newMeter(levelRow, "Meter", 16)
@@ -263,8 +264,16 @@ local function numberOr(value: any, default: number): number
 	return if type(value) == "number" and value == value then value else default
 end
 
+-- Levels gained in this match. `before` is the level seen before it, nil when unknown.
+local function levelsGained(xp: any, before: number?): number
+	local gained = if before then numberOr(xp.level, 1) - before else 0
+	-- Less progress in the level than was just earned: the level began in this match.
+	local crossed = numberOr(xp.inLevel, 0) < numberOr(xp.gain, 0)
+	return math.max(gained, if crossed then 1 else 0)
+end
+
 -- Coins and level from the MatchResult payload. Missing lines are drawn as a dash.
-function MatchResult.drawRewards(panel: any, data: any)
+function MatchResult.drawRewards(panel: any, data: any, levelBefore: number?)
 	local byId: { [string]: any } = {}
 	local filled = false
 	if type(data) == "table" and type(data.lines) == "table" then
@@ -275,6 +284,7 @@ function MatchResult.drawRewards(panel: any, data: any)
 			end
 		end
 	end
+	local total = if type(data) == "table" then numberOr(data.total, 0) else 0
 	for _, view in panel.lines do
 		local line = byId[view.id]
 		local coins = line and numberOr(line.coins, 0) or 0
@@ -286,17 +296,28 @@ function MatchResult.drawRewards(panel: any, data: any)
 			name = count .. name
 		end
 		local dim = view.id == "Double" and not (type(data) == "table" and data.doubled == true)
+		if dim then
+			coins = total -- what the pass would have added; it doubles the match coins
+		end
 		view.name.Text = name
-		view.coins.Text = if coins > 0 then "+" .. Kit.comma(coins) elseif dim and filled then "+0" else NONE
+		view.coins.Text = if coins > 0 then "+" .. Kit.comma(coins) else NONE
 		local color = if dim then COLOR.Faint else COLOR.Text
 		view.name.TextColor3, view.coins.TextColor3 = color, color
 	end
-	local total = if type(data) == "table" then numberOr(data.total, 0) else 0
 	panel.total.set(if filled or total > 0 then "+" .. Kit.comma(total) else NONE)
 
 	local xp: any = if type(data) == "table" and type(data.xp) == "table" then data.xp else {}
 	local inLevel, toNext = numberOr(xp.inLevel, 0), math.max(1, numberOr(xp.toNext, 100))
-	panel.level.Text = string.format("레벨 %d", numberOr(xp.level, 1))
+	local levelText = string.format("레벨 %d", numberOr(xp.level, 1))
+	local gained = levelsGained(xp, levelBefore)
+	if gained > 0 then
+		levelText ..= string.format(
+			' · <font color="#%s">레벨 업! 코인 +%s</font>',
+			COLOR.Coin:ToHex(),
+			Kit.comma(gained * Config.Reward.LevelUp)
+		)
+	end
+	panel.level.Text = levelText
 	panel.gain.Text = string.format("+%d 경험치 · %d/%d", numberOr(xp.gain, 0), inLevel, toNext)
 	panel.meter.set(inLevel / toNext)
 end
@@ -372,6 +393,7 @@ local startedAt = 0 -- server clock
 local panelOpen = false
 local payload: any = nil
 local payloadDrawn = false
+local levelBefore: number? = nil -- level attribute before the result stage
 local nextPoll = 0
 local shownSeconds = -1
 local angle = 0
@@ -432,6 +454,8 @@ local function update(refs: any, dt: number)
 		if shownMatch then
 			close(refs)
 		end
+		local level = Players.LocalPlayer:GetAttribute("Level")
+		levelBefore = if type(level) == "number" then level else nil
 		return
 	end
 	if match ~= shownMatch then
@@ -452,7 +476,7 @@ local function update(refs: any, dt: number)
 	end
 	if payload and not payloadDrawn and payload.matchName == match.Name then
 		payloadDrawn = true
-		MatchResult.drawRewards(refs.panel, payload)
+		MatchResult.drawRewards(refs.panel, payload, levelBefore)
 	end
 	local endsAt = numberAttribute(match, "ResultEndsAtClock")
 	local seconds = if endsAt > 0 then math.max(0, math.ceil(endsAt - now)) else 0

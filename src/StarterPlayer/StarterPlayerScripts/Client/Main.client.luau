@@ -21,6 +21,7 @@ local MODULES: { Entry } = {
 	{ folder = "UI", name = "PadSigns", optional = true },
 	{ folder = "UI", name = "Boards", optional = true },
 	{ folder = "UI", name = "Shop", optional = true },
+	{ folder = "UI", name = "Quests", optional = true },
 }
 
 for _, entry in MODULES do

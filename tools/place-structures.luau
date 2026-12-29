@@ -1,13 +1,17 @@
 --!nocheck
 -- Turns the two imported Blender sets into one Model per structure, styles them, and puts copies on
 -- the placeholder spots (parts whose name starts with PH_). Run in Studio Edit with execute_luau after
--- the two uploaded models sit under ServerStorage.DD_Import. Safe to run again: it removes what it
--- placed before and builds it again.
+-- the two uploaded models sit under ServerStorage.DD_Import. Safe to run again while the placeholders
+-- are still there (REMOVE_PLACEHOLDERS = false): it removes what it placed before and builds it again.
+-- Look at the result first, then run once more with REMOVE_PLACEHOLDERS = true. After that the gates,
+-- landmark and pylons have no spots left, so a later run would drop them.
+-- Run on 2026-12-30: lobby asset 88524621598647, arena asset 86420276208801.
 --
 -- Blender side: 1 unit = 1 stud, Z up, a structure faces -Y. Every mesh is named <Model>__<Role> and
 -- four marker cubes per file (REF?__O, __X, __Y, __Z, 10 units apart) give the import's real transform.
 
 local ServerStorage = game:GetService("ServerStorage")
+local REMOVE_PLACEHOLDERS = false
 
 local import = ServerStorage:FindFirstChild("DD_Import")
 assert(import, "ServerStorage.DD_Import is missing")
@@ -192,6 +196,9 @@ local function place(name, parent, cf, options)
 end
 
 local function removePlaceholders(root)
+	if not REMOVE_PLACEHOLDERS then
+		return "kept"
+	end
 	local n = 0
 	for _, d in root:GetDescendants() do
 		if d:IsA("BasePart") and d.Name:sub(1, 3) == "PH_" then
@@ -231,8 +238,9 @@ do
 	local board = lobby.Boards.DailyShop
 	for _, partName in { "Foot", "FootLight" } do
 		local part = board:FindFirstChild(partName)
-		if part then
+		if part and not part:GetAttribute("DDWidened") then -- once only, so a second run does not widen it again
 			part.Size = Vector3.new(part.Size.X + 5.5, part.Size.Y, part.Size.Z)
+			part:SetAttribute("DDWidened", true)
 		end
 	end
 	place("ShopBoard", board, facing(Vector3.new(0, 0, -48.5), Z), {
@@ -246,7 +254,9 @@ do
 	local board = lobby.Boards.Leaderboard
 	local screen = board.Screen
 	local look = flat(screen.CFrame.LookVector)
-	if look:Dot(flat(lobby.Spawn.Position - screen.Position)) < 0 then
+	local spawn = lobby:FindFirstChildWhichIsA("SpawnLocation", true)
+	local spawnPos = if spawn then spawn.Position else Vector3.new(0, 0, 20)
+	if look:Dot(flat(spawnPos - screen.Position)) < 0 then
 		look = -look
 		note("Leaderboard screen faces away from the spawn; used the opposite direction")
 	end
@@ -284,7 +294,9 @@ do
 	local base = decor:FindFirstChild("LandmarkBase")
 	local ground = 0
 	if base then
-		ground = base.Position.Y + base.Size.Y / 2
+		-- The base is a cylinder lying on its side axis, so its height is not Size.Y: take the world-space top.
+		local cf, s = base.CFrame, base.Size
+		ground = base.Position.Y + (math.abs(cf.RightVector.Y) * s.X + math.abs(cf.UpVector.Y) * s.Y + math.abs(cf.LookVector.Y) * s.Z) / 2
 		note(("LandmarkBase size %s top %.2f"):format(tostring(base.Size), ground))
 	end
 	if spot then
@@ -301,7 +313,7 @@ do
 		end
 	end
 end
-note("lobby placeholders removed: " .. removePlaceholders(lobby))
+note("lobby placeholders removed: " .. tostring(removePlaceholders(lobby)))
 
 ---------------------------------------------------------------------------------------------------
 -- 4. Arenas: decoration only, above the wall tops or outside the walls. Walls and floor stay as they are.
@@ -381,7 +393,7 @@ do -- Angles: crystal clusters on the corners, saw-tooth caps on the slanted wal
 end
 
 for _, arena in arenas:GetChildren() do
-	note(arena.Name .. " placeholders removed: " .. removePlaceholders(arena))
+	note(arena.Name .. " placeholders removed: " .. tostring(removePlaceholders(arena)))
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -412,7 +424,7 @@ do
 		part.Parent = bot
 	end
 	helmet:Destroy()
-	note("bot placeholders removed: " .. removePlaceholders(bot))
+	note("bot placeholders removed: " .. tostring(removePlaceholders(bot)))
 end
 
 ---------------------------------------------------------------------------------------------------

@@ -58,6 +58,26 @@ local Config = {
 	ResultShowcaseTime = 4, -- winner showcase before the result panel opens
 	ResultTime = 15, -- the result stage closes by itself after this
 
+	-- Coins and experience (M4, contract 15.3). Prices are in Shared.Defs.Cosmetics.
+	Reward = {
+		RoundWin = 3,
+		Played = 5,
+		Win = 15,
+		StreakStep = 5, -- per win after the first of a streak
+		StreakMax = 25,
+		LevelUp = 50,
+		BotFactor = 0.5, -- bot matches pay half
+		BotDailyFull = 10, -- bot matches per UTC day at that rate
+		BotOverFactor = 0.25, -- and this after them
+		XpPlayed = 20,
+		XpWin = 30,
+		XpRoundWin = 5,
+		XpBase = 100, -- level 1 to 2
+		XpStep = 50, -- more for every level after
+		MaxLevel = 30,
+		QuestCoins = 50,
+	},
+
 	-- Practice (M3)
 	PracticeRevive = 1.5,
 	PracticeThrowEvery = 4,

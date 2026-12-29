@@ -30,6 +30,8 @@ export type Result = {
 }
 
 export type PracticeEvent = { player: Player, kind: "Hit" | "BounceHit" | "Parry" }
+-- Every successful parry, in matches and in practice. `player` is nil when a bot did it.
+export type ParryEvent = { matchName: string, mode: string, slot: number, player: Player? }
 
 type Listener<T> = (event: T) -> ()
 export type ResultProvider = (result: Result, participant: ResultParticipant) -> MatchRules.Reward?
@@ -39,6 +41,7 @@ local MatchHooks = {}
 local roundListeners: { Listener<Result> } = {}
 local matchListeners: { Listener<Result> } = {}
 local practiceListeners: { Listener<PracticeEvent> } = {}
+local parryListeners: { Listener<ParryEvent> } = {}
 local resultProvider: ResultProvider? = nil
 
 local function addListener<T>(list: { Listener<T> }, fn: Listener<T>): () -> ()
@@ -77,6 +80,14 @@ end
 -- that arrives after the result stage is not shown.
 function MatchHooks.setResultProvider(fn: ResultProvider?)
 	resultProvider = fn
+end
+
+function MatchHooks.onParry(fn: Listener<ParryEvent>): () -> ()
+	return addListener(parryListeners, fn)
+end
+
+function MatchHooks.parried(event: ParryEvent)
+	notify(parryListeners, event)
 end
 
 function MatchHooks.roundEnded(result: Result)

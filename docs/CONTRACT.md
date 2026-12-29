@@ -718,9 +718,9 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 | 줄 id | count | coins |
 |---|---|---|
-| `RoundWins` | 내 팀이 이긴 라운드 수 | count × `RoundWin`(4) |
+| `RoundWins` | 내 팀이 이긴 라운드 수 | count × `RoundWin`(3) |
 | `Played` | 1 | `Played`(5) |
-| `Win` | 이겼으면 1 | `Win`(20) |
+| `Win` | 이겼으면 1 | `Win`(15) |
 | `Streak` | 이긴 뒤의 연승 수 | 이겼고 연승 2 이상이면 min(`StreakMax`(25), `StreakStep`(5) × (연승 − 1)) |
 | `Double` | 코인 2배가 걸렸으면 1 | 배수로 더 받은 코인 |
 
@@ -754,6 +754,33 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - 로벅스 상품 (`Shared.Defs.Products`, 리드): `{ key, kind = "Pass" | "Product", id = 0, price, name, coins? }`. `ProductService.owns(player, key)`, `ProductService.prompt(player, key)`(id가 0이면 false, `"NotReady"`), 게임패스 구매 완료 신호, 개발자 상품 `ProcessReceipt`. 영수증은 `profile.receipts`에 `PurchaseId`를 남겨 두 번 주지 않고, 데이터를 불러오기 전이면 `NotProcessedYet`을 돌려준다. `rbx-process-receipt-misuse` 스킬의 점검 항목을 따른다. 구매 창은 클라이언트의 `"Prompt"` 요청이 왔을 때만 띄운다.
 - 패스 효과: `DoubleCoins`는 `"Match"` 배수 2, `Vip`는 `"Quest"` 배수 1.5와 `trail_vip`, `LimitedBundle`은 한정 세 가지.
 
+P가 만들면서 정해진 것 (2026-12-30, P 보고에서. 리드는 문법만 확인했고 테스트 전이다):
+
+- `ShopResult`의 모양은 `{ action, ok, kind?, id?, key?, reason?, short? }`다. `short`는 `"NotEnough"`일 때 모자란 코인 수다 (상점이 코인 묶음을 한 줄로 보여 줄 때 쓴다).
+- `Prompt`의 `ok = true`는 구매 창을 띄웠다는 뜻이다. 로벅스 구매가 실제로 지급되면 `{ action = "Purchased", key, ok = true }`가 따로 온다. 이미 가진 패스면 `"Owned"`.
+- `Track`과 형식이 틀린 요청에는 답이 없다. `"TooFast"` 답도 0.3초에 한 번만 보낸다. `Track`은 속도 제한을 따로 센다.
+- 못 가진 꾸미기를 낀 프로필을 불러오면 Attribute만 기본값이 되고 `profile.equip`은 그대로다 (패스 확인이 프로필보다 늦게 와서, 지우면 한정 꾸미기 선택이 접속할 때마다 날아간다).
+- 영수증: 프로필을 불러오기 전이면 최대 60초 기다린 뒤 `NotProcessedYet`. 저장이 실패하면 2초, 5초 뒤 다시 저장한다. `ProcessReceipt`를 쓰는 곳은 `ProductService` 하나이고 `BindReceiptHandler`는 쓰지 않는다.
+- 코인 묶음의 구매 창은 `DataReady`가 true일 때만 띄운다 (저장이 안 되는 사람에게 로벅스를 받지 않는다). 실제 서버에서 메모리 폴백이면 `DataService.save`가 false를 돌려줘 구매가 끝난 것으로 처리되지 않는다.
+- `RewardService.grant(player, reason, base, sku?)`, `spend(player, amount, sink, sku?)`: `sku`는 꾸미기 id나 상품 키이고 `Analytics.economy`의 마지막 인자로 간다.
+- 패스 배수 2와 1.5는 `ProductService`의 상수다.
+- 상점 퍼널의 "한 세션"은 한 번의 접속이다. 첫 5분 퍼널의 "첫 구매"는 코인으로 꾸미기를 산 때만 센다. `"Debug"` 코인은 분석에 보내지 않는다.
+- 리더보드: 저장된 상위 10명 위에 지금 서버 사람의 값을 겹쳐 5초마다 갱신한다. 0은 빼고, 이름을 못 읽으면 "플레이어". Studio에서 저장소 오류가 한 번 나면 그 세션 내내 서버 사람만 쓴다.
+- `Analytics`와 `ShopRules`에는 `start()`가 없다. `Server.Main`의 순서는 15.7에 있다.
+- 사용자가 상품을 만든 뒤에는 `Shared.Defs.Products`의 `id`에 넣는다. 게임패스는 패스 id다 (에셋 id가 아니다). Studio의 모의 구매는 id가 틀려도 성공한 것처럼 보인다.
+- 콘솔 줄: `[DD] products: 0 of 6 have an id`, `[DD] shop: bought <id> for <가격>`, `[DD] products: receipt <키> granted`, `[DD] products: pass <키> bought`, `[DD] leaderboard: this server only (...)`, `[DD] analytics ...`.
+
+V가 만들면서 정해진 것 (2026-12-30, V 보고에서. 리드는 문법만 확인했고 원반 무늬와 카드 그림만 스크린샷으로 봤다. 궤적과 KO 이펙트의 3D 모습은 아무도 못 봤다):
+
+- `look` 필드: Disc `{ pattern, material, body, accent?, detail? }`, Trail `{ style, colors? (2색까지, 장식에만) }`, KO `{ style, colors? (4색까지) }`.
+- 궤적의 심은 늘 팀 색이고 장식만 자기 색이다. 위험 상태(`Config.ThreatColor`)에서는 장식도 경고색으로 바뀐다 (일식 꼬리의 검은 알맹이만 남는다).
+- 원반 무늬는 조각 8개 이하, 지름의 78% 안에서만 그린다. 겹치는 층은 높이를 0.04 이상 벌린다.
+- KO 이펙트는 이미터 5개 이하, 입자 60개 이하, 수명 1.5초 이하. 큰 조각은 14스터드 이하 (빛기둥만 세로로 더 높다).
+- 새 궤적이나 KO 모양을 더하면 `Client.UI.Kit.Cards.CosmeticArt`에도 같은 이름의 2D 그림을 더한다. 있는지 보는 함수: `DiscPatterns.has`, `TrailStyles.has`, `CosmeticArt.has(kind, style)`.
+- 카드에 가격을 보일 때 `Kit.newCard(...).set(item, state, detail?)`의 `detail`은 `nil`로 둔다 (빈 글자를 넘기면 가격 숫자가 빈다).
+- 레벨 보상: `disc_stripe` 3, `trail_spark` 6, `disc_paw` 10, `disc_bolt` 15. 패스 전용: `trail_vip`(영웅), `disc_limited`, `trail_limited`, `ko_limited`(전설, "일식" 한 벌).
+- 봇은 기본값이 아닌 꾸미기를 무작위로 입으니(14.14) 패스 전용도 입는다. 리드가 그대로 두기로 했다: 아직 못 사는 것도 싸우면서 눈에 띄는 쪽이 낫다.
+
 ### 15.5 과제 (D)
 
 - 초보 과제 (한 번, 각 50): `starter_parry`(연습장에서 받아치기 3번), `starter_match`(매치 한 판 끝내기), `starter_win`(매치 한 판 이기기).
@@ -762,6 +789,22 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - `MatchService.onParry(fn)` (리드가 더함): 받아치기가 성공할 때마다 `{ matchName, mode, slot, player? }`. 연습에서도 온다 (연습의 받아치기는 `onPracticeEvent`의 `"Parry"`와 같은 일이니 한쪽으로만 센다).
 - 받기: 리모트 `QuestRequest` `("Claim", questId)`. 다 찼고 아직 안 받았으면 `RewardService.grant(player, "Quest", 50)`. 0.3초 제한.
 - Player Attribute `Quests`: `{"starter":[{"id":"starter_parry","progress":1,"goal":3,"claimed":false},...],"daily":[...],"day":20000}`을 JSON으로 적은 문자열. 과제 이름과 설명은 `QuestRules.DEFS`에 있고 클라이언트가 같은 모듈을 읽지 못하니(서버 폴더) 글자는 `Shared.Defs.Quests`에 둔다 (D가 만든다: `id`, `name`, `goal`, `reward`).
+
+D가 만들면서 정해진 것 (2026-12-30, D 보고에서. 리드는 문법만 확인했고 테스트 전이다):
+
+- 저장 값은 `{ data = Profile, lock = { id, at } }`다. 잠금 id는 접속마다 다르고 180초가 지나면 낡은 것으로 본다. 잠겨 있으면 5초 간격으로 7번 시도한다.
+- 불러오기에 실패한 사람은 `get`이 nil이고 `update`가 false라 코인과 과제가 쌓이지 않는다. 30초마다 다시 불러오고 성공하면 `onLoaded`가 온다. 저장된 버전이 서버보다 새것이거나 모양이 깨졌으면 불러오지도 덮어쓰지도 않는다.
+- `get`이 주는 표는 얼려 있다. `update`는 사본을 고친 뒤 바꿔 끼우므로 `fn`이 오류를 내면 아무것도 안 바뀐다. `update` 안에서 `update`를 부르면 거절한다.
+- `DataService.onReleasing(fn(player, isClosing))`은 마지막 저장 직전에 불린다. `DataService.start(store?)`에 가짜 저장소를 넣을 수 있다 (테스트용).
+- `Profile`에 `onboarding`(`[단계 이름] = true`) 필드가 있다. `owned`의 모르는 id는 지우지 않는다. `equip`은 카탈로그에 없는 id만 기본값으로 바꾼다.
+- 메모리 폴백은 Studio에서만 켜진다. 실제 서버에서는 폴백이 없어 저장에 실패하면 `save`가 false다.
+- `Double` 줄은 늘 보내고 배수가 없으면 `count = 0, coins = 0`이다. 레벨 업 코인은 결과 창의 `total`에 들어가지 않는다. 최고 레벨에서는 `inLevel == toNext`다.
+- 매치 도중에 게임을 나간 사람은 나가는 순간 진 것으로 센다. 서버 종료로 나가면 세지 않는다.
+- 과제 정의는 `Shared.Defs.Quests`의 `STARTER`, `DAILY`, `get(id)`이고 필드는 `id`, `group`, `name`, `desc`, `goal`, `reward`다 (`QuestRules.DEFS`는 없다). 일일 과제는 20가지 조합을 날짜로 돌린다. `daily_bounce`는 결투만, `daily_parry`는 연습도 센다. 다 찼어도 받지 않은 일일 과제는 날짜가 바뀌면 사라진다.
+- 받기 요청에는 답 리모트가 없다. Attribute `Quests`가 바뀌는 것으로 안다. 클라이언트는 다 찬 과제를 보면 스스로 받기를 보낸다 (목업의 과제 칸은 보기만 하는 칸이다).
+- 첫 5분 퍼널 2, 3, 4는 `FirstMatchStart`, `FirstMatchEnd`, `FirstQuestClaim`이다.
+- 삭제 요청(RTBF) 자동 처리는 사용자가 Creator Hub에서 키 틀 `p_{UserId}`를 등록해야 돈다 (공개할 때의 일).
+- 콘솔 줄: `[DD] data: memory fallback`, `[DD] data: p_… loaded, <코인> coins, <판> matches`, `[DD] <매치> reward slot<N>: +<코인> coins, +<경험치> xp, level <N>, streak <N>`, `[DD] quest <id> claimed: +<코인> coins`, `… quit: counted as a loss`, `saved and released`.
 
 ### 15.6 리더보드와 분석 (P)
 
@@ -772,8 +815,37 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 ### 15.7 `Config`와 디버그 훅 (리드)
 
-- `Config.Reward = { RoundWin = 4, Played = 5, Win = 20, StreakStep = 5, StreakMax = 25, LevelUp = 50, BotFactor = 0.5, BotDailyFull = 10, BotOverFactor = 0.25, XpPlayed = 20, XpWin = 30, XpRoundWin = 5, XpBase = 100, XpStep = 50, MaxLevel = 30, QuestCoins = 50 }`
+- `Config.Reward = { RoundWin = 3, Played = 5, Win = 15, StreakStep = 5, StreakMax = 25, LevelUp = 50, BotFactor = 0.5, BotDailyFull = 10, BotOverFactor = 0.25, XpPlayed = 20, XpWin = 30, XpRoundWin = 5, XpBase = 100, XpStep = 50, MaxLevel = 30, QuestCoins = 50 }`
 - 디버그 훅 (Studio에서만): `GiveCoins(userId, amount)`(`reason = "Debug"`), `Profile(userId)`(지금 값을 글자로), `ResetProfile(userId)`, `SetLevel(userId, level)`.
+
+리드가 정한 것 (2026-12-30):
+
+- `Server.Main`의 순서: `EquipService` → `BotService` → `BotAnimator` → `MatchService` → (`RewardService` → `QuestService` → `ProductService` → `ShopService` → `LeaderboardService` → `DataService`) → `DuelPadService` → `DebugService`. 괄호 안의 M4 서비스는 하나씩 `pcall`로 시작한다: 하나가 깨져도 `[DD] server <이름> failed to start: …`만 찍고 싸움은 그대로 돈다. 듣는 쪽을 먼저 다 붙이고 저장을 마지막에 켠다.
+- 보상 값: 라운드 승 4 → 3, 매치 승 20 → 15. D의 계산에서 처음 값은 일일 과제와 레벨 업 코인까지 넣으면 약 32시간이라 목표(약 50시간)보다 빨랐다. 바꾼 값은 한 판 3분에 약 39시간, 4분에 약 47시간이다 (어림값. 실제 주기는 테스트 단계에서 잰다).
+- 디버그 훅의 M4 op는 서비스를 쓸 때 찾아 쓴다 (서비스가 없어도 훅은 돈다). `Profile(userId)`는 JSON 글자를 돌려준다.
+- `Client.Main`에 `UI.Quests`를 있으면 시작하는 모듈로 더했다.
+- 과제 이름은 할 일을 그대로 적는다 ("받아치기 10번", "결투 3판 이기기"). 과제 칸에는 이름만 들어가서, 멋 부린 이름으로는 뭘 해야 할지 모른다 (U2가 짚었다).
+- 다 찬 과제는 나갈 때 서버가 대신 받아 준다 (`QuestService`가 `DataService.onReleasing`에서). 클라이언트는 로비에서만 받기를 보내는데, 매치에서 바로 나가면 일일 과제가 다음 날 사라지기 때문이다.
+- 코인 묶음 세 칸에 한 줄 설명을 넣었다 ("고급 꾸미기 하나 값" 같은 식. 꾸미기 값으로 견준다).
+
+U1(상점 창)이 만들면서 정해진 것 (2026-12-30, U1 보고에서. 리드는 문법만 확인했고 테스트 전이다):
+
+- 상점 창은 `Client.UI.Shop`과 자식 다섯(`Model`, `View`, `Catalog`, `Detail`, `Products`)이다. 화면의 상태는 Player Attribute에서만 읽는다 (`Shop.Model`). `ShopResult`는 토스트와 버튼 잠금 풀기에만 쓴다.
+- 코인으로 산 것이 없고 전부 기본값을 낀 사람에게는 살 수 있는 첫 코인 원반(150코인)을 고른 채로 열린다. 그 밖에는 낀 것을 고르고, 기본값이 아닌 것을 낀 첫 탭(원반, 궤적, KO 순)으로 열린다.
+- 클라이언트는 `Buy`/`Equip`/`Prompt`를 0.35초보다 자주 보내지 않는다. 서버의 0.3초 제한을 늘리면 `Shop`의 `REQUEST_GAP`도 늘린다. 잠금은 Attribute가 바뀔 때까지 두고 길어도 1.5초면 푼다.
+- `Products`에 패스를 더하면 Attribute 이름은 `Pass<키>`로 하고 `Shop.Model.ATTRIBUTES`에도 넣는다.
+- 코인 묶음 줄은 PC에서 코인이 모자랄 때만 나오고, 묶음 id가 전부 0이면 눌러지지 않는 "코인 묶음 · 준비 중"이다.
+- 같은 등급 안의 카드 순서는 코인, 레벨, 패스다. 상품의 "사기"는 보조 버튼이다 (한 화면에 주 버튼 하나). 못 사는 것도 숨기지 않고 얻는 길을 적는다.
+- `Track 2`는 창을 열 때마다 한 번이다. 로벅스 구매가 창을 닫은 뒤 끝나면 매치 중이 아닐 때만 토스트를 띄운다.
+
+U2(과제 칸, 전광판, 결과 창, 로비 HUD)가 만들면서 정해진 것 (2026-12-30, U2 보고에서. 리드는 문법만 확인했고 테스트 전이다):
+
+- 과제 칸은 `Client.UI.Quests`다. 받기는 로비에 있을 때만 0.5초 간격으로 하나씩 보내고, 같은 id는 `Quests` Attribute가 바뀌기 전까지 다시 보내지 않는다. 처음 읽은 `claimed`는 기준값이라 토스트가 없다.
+- 남은 초보 과제를 늘 맨 위에 둔다 (셋을 다 하면 150코인, 일반 원반 하나 값). 초보 과제는 받는 대로 줄이 사라지고, 받은 일일 과제는 흐린 "완료"로 남는다.
+- 토스트는 화면 위쪽(봇 물음 띠 바로 밑)에 뜨고 여러 개면 2.2초 간격이다. 폰은 채팅을 열면 과제 칸을 숨기고, PC와 태블릿은 채팅 창 아래로 민다.
+- 결과 창의 `Double` 줄은 `doubled`가 false면 흐린 "+total"(0이면 "–")이고 누를 수 없다. 레벨이 오르면 "레벨 업! 코인 +50"이 뜬다 (둘 이상 오르면 50 × 오른 수).
+- `Boards.buildLeaderboard(parent, screen)`은 `{ gui, draw(key, raw) }`를 돌려준다 (전에는 `SurfaceGui`). "승리"와 "최고 연승" 두 열에 10줄씩이고 비었으면 "아직 기록이 없어요"다. 오늘의 상점 전광판에는 실제 코인 가격이 나온다.
+- 접속 10초 뒤에도 `DataReady`가 true가 아니면 로비 HUD에 "저장 연결 안 됨"이 뜬다. 코인이 늘면 숫자가 1.15배로 튄다 (매치 중에 늘었으면 로비에 돌아온 순간).
 
 ### 15.8 M4 완료 기준 (`PLAN.md` 6.3)
 

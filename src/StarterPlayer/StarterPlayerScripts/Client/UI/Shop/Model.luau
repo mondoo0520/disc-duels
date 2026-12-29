@@ -1,0 +1,223 @@
+--!strict
+-- What the shop shows, worked out from the player's attributes. No instances and no remotes here.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Defs = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Defs")
+local Cosmetics = (require :: any)(Defs:WaitForChild("Cosmetics"))
+local Products = (require :: any)(Defs:WaitForChild("Products"))
+local Kit = require(script.Parent.Parent:WaitForChild("Kit")) :: any
+
+export type View = {
+	ready: boolean,
+	coins: number,
+	level: number,
+	owned: { [string]: boolean },
+	equip: { [string]: string }, -- kind to id
+	passes: { [string]: boolean },
+}
+-- What the one button of the large view does. `act` nil: nothing.
+export type Action = {
+	text: string,
+	style: string,
+	act: string?, -- "Buy", "Equip" or "Products"
+	coin: boolean, -- coin icon in front of the text
+	note: string, -- line above the button
+	short: boolean, -- not enough coins
+}
+
+local PASS_NOTE = { Vip = "VIP 전용", LimitedBundle = "한정 묶음" }
+local SOURCE_ORDER = { Default = 0, Coins = 1, Level = 2, Pass = 3 }
+
+local Model = {}
+
+Model.KINDS = { "Disc", "Trail", "KO" }
+Model.TABS = { "원반 스킨", "궤적", "KO 이펙트", "코인·패스" }
+Model.PRODUCTS_TAB = 4
+Model.ATTRIBUTES = {
+	"Coins",
+	"Level",
+	"Owned",
+	"EquipDisc",
+	"EquipTrail",
+	"EquipKO",
+	"PassDoubleCoins",
+	"PassVip",
+	"PassLimitedBundle",
+	"DataReady",
+}
+
+function Model.read(player: Instance): View
+	local coins, level, list = player:GetAttribute("Coins"), player:GetAttribute("Level"), player:GetAttribute("Owned")
+	local owned = {}
+	if type(list) == "string" then
+		for _, id in string.split(list, ",") do
+			if id ~= "" then
+				owned[id] = true
+			end
+		end
+	end
+	local equip = {}
+	for _, kind in Model.KINDS do
+		equip[kind] = Cosmetics.get(kind, player:GetAttribute("Equip" .. kind)).id
+	end
+	local passes = {}
+	for _, product in Products.list("Pass") do
+		passes[product.key] = player:GetAttribute("Pass" .. product.key) == true
+	end
+	return {
+		ready = player:GetAttribute("DataReady") == true,
+		coins = if type(coins) == "number" then coins else 0,
+		level = if type(level) == "number" then level else 1,
+		owned = owned,
+		equip = equip,
+		passes = passes,
+	}
+end
+
+-- Default first, then by rarity; inside a rarity what coins can buy comes first.
+function Model.items(kind: string): { any }
+	local items = Cosmetics.list(kind)
+	local rank = {}
+	for index, item in items do
+		local rarity = Kit.RARITY[item.rarity] or Kit.RARITY.Default
+		rank[item] = rarity.order * 1000 + ((SOURCE_ORDER :: any)[item.source] or 9) * 100 + index
+	end
+	table.sort(items, function(a, b)
+		return rank[a] < rank[b]
+	end)
+	return items
+end
+
+function Model.owns(item: any, view: View): boolean
+	return item.source == "Default" or view.owned[item.id] == true
+end
+
+-- State and detail for Kit.newCard.
+function Model.card(item: any, view: View): (string, any)
+	if view.equip[item.kind] == item.id then
+		return "Equipped", nil
+	elseif Model.owns(item, view) then
+		return "Owned", nil
+	elseif item.source == "Level" then
+		return "Note", `레벨 {item.level} 보상`
+	elseif item.source == "Pass" then
+		return "Note", (PASS_NOTE :: any)[item.pass] or "패스 전용"
+	end
+	return "Price", item.price
+end
+
+function Model.action(item: any, view: View, locked: boolean): Action
+	local result: Action = { text = "", style = "Off", act = nil, coin = false, note = "", short = false }
+	local open = view.ready and not locked
+	if view.equip[item.kind] == item.id then
+		result.text = "낌"
+		result.note = "지금 끼고 있어요"
+	elseif Model.owns(item, view) then
+		result.text = "끼기"
+		result.note = "가지고 있어요"
+		result.act = "Equip"
+	elseif item.source == "Level" then
+		result.text = `레벨 {item.level}에 열림`
+		result.note = `지금 레벨 {view.level}`
+	elseif item.source == "Pass" then
+		local product = Products.get(item.pass)
+		result.text = "코인·패스 탭에서"
+		result.note = if product then `{product.name}에 들어 있어요` else ""
+		result.act = "Products"
+		result.style = "Second"
+	elseif type(item.price) == "number" then
+		local left = view.coins - item.price
+		result.coin = true
+		if not view.ready then
+			result.text = `{Kit.comma(item.price)} 사기`
+		elseif left < 0 then
+			result.text = `{Kit.comma(item.price)} 모자람`
+			result.note = `{Kit.comma(-left)} 코인 모자람`
+			result.short = true
+		else
+			result.text = `{Kit.comma(item.price)} 사기`
+			result.note = `산 뒤 {Kit.comma(left)} 남음`
+			result.act = "Buy"
+		end
+	end
+	if result.act == "Buy" or result.act == "Equip" then
+		if open then
+			result.style = "Main"
+		else
+			result.act = nil
+		end
+	end
+	return result
+end
+
+-- Tab and picked ids for a window that has just opened: what the player wears. Someone who has bought and worn
+-- nothing yet starts on the first disc the coins can pay for, so the first purchase is one press away.
+function Model.start(view: View): (number, { [string]: string })
+	local chosen = table.clone(view.equip)
+	for index, kind in Model.KINDS do
+		if view.equip[kind] ~= Cosmetics.defaultId(kind) then
+			return index, chosen
+		end
+	end
+	local pick: string? = nil
+	for _, kind in Model.KINDS do
+		for _, item in Model.items(kind) do
+			if item.source == "Coins" then
+				if view.owned[item.id] then
+					return 1, chosen
+				elseif not pick and kind == "Disc" and view.coins >= (item.price or math.huge) then
+					pick = item.id
+				end
+			end
+		end
+	end
+	if view.ready and pick then
+		chosen.Disc = pick
+	end
+	return 1, chosen
+end
+
+function Model.item(kind: string, id: string): any
+	return Cosmetics.get(kind, id)
+end
+
+-- The attributes already show the outcome of a request that the server accepted.
+function Model.settled(action: string, kind: string?, id: string?, view: View): boolean
+	if action == "Buy" then
+		return id ~= nil and view.owned[id] == true
+	elseif action == "Equip" then
+		return kind ~= nil and view.equip[kind] == id
+	end
+	return true
+end
+
+function Model.products(): { any }
+	return Products.list()
+end
+
+function Model.productName(key: any): string?
+	local product = Products.get(key)
+	return if product then product.name else nil
+end
+
+-- Text and style of a product button.
+function Model.product(product: any, view: View, locked: boolean): (string, string)
+	if view.passes[product.key] then
+		return "가짐", "Off"
+	elseif not Products.isReady(product.key) then
+		return Kit.SOON, "Off"
+	end
+	return "사기", if view.ready and not locked then "Second" else "Off"
+end
+
+function Model.packsReady(): boolean
+	for _, product in Products.list("Product") do
+		if product.coins and Products.isReady(product.key) then
+			return true
+		end
+	end
+	return false
+end
+
+return Model

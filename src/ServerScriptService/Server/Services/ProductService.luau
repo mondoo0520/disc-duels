@@ -1,0 +1,246 @@
+--!strict
+-- Robux side of the shop: game pass ownership, purchase prompts, developer product receipts, pass effects.
+-- Everything comes from Shared.Defs.Products. Writing an id there is all it takes to start selling.
+-- This is the only place that sets MarketplaceService.ProcessReceipt. Do not add BindReceiptHandler anywhere:
+-- a bound handler takes precedence and would swallow these receipts.
+
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Products = require(ReplicatedStorage.Shared.Defs.Products)
+local DataService = require(script.Parent.DataService) :: any
+local RewardService = require(script.Parent.RewardService) :: any
+
+local DOUBLE_COINS = 2 -- on match coins
+local VIP_QUEST = 1.5 -- on quest coins
+local MAX_RECEIPTS = 50
+-- Receipts have no timed retry: a refused one comes back only on a rejoin or another purchase.
+-- A receipt that arrives on join therefore waits for the profile instead of failing at once.
+local DATA_WAIT = 60
+local DATA_POLL = 0.5
+local PASS_RETRIES = { 2, 4, 8, 16, 30 }
+local SAVE_RETRIES = { 2, 5 }
+
+local ProductService = {}
+
+local passes: { [Player]: { [string]: boolean } } = {}
+local passListeners: { (player: Player) -> () } = {}
+local purchaseListeners: { (player: Player, key: string) -> () } = {}
+local started = false
+
+local function notify(listeners: { any }, ...: any)
+	for _, fn in listeners do
+		local ok, err = pcall(fn, ...)
+		if not ok then
+			warn(`[DD] products: listener failed: {err}`)
+		end
+	end
+end
+
+local function setOwned(player: Player, key: string)
+	local owned = passes[player]
+	if not owned or owned[key] then
+		return
+	end
+	owned[key] = true
+	player:SetAttribute("Pass" .. key, true)
+	notify(passListeners, player)
+end
+
+-- Only ever turns a pass on: a slow "no" must not undo a purchase made in the meantime.
+local function checkPass(player: Player, key: string, id: number)
+	for attempt = 0, #PASS_RETRIES do
+		if attempt > 0 then
+			task.wait(PASS_RETRIES[attempt])
+		end
+		if not passes[player] then
+			return -- left
+		end
+		local ok, owned = pcall(function()
+			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, id)
+		end)
+		if ok then
+			if owned then
+				setOwned(player, key)
+			end
+			return
+		end
+	end
+	warn(`[DD] products: could not check the pass {key}`)
+end
+
+local function onPlayerAdded(player: Player)
+	if passes[player] then
+		return
+	end
+	passes[player] = {}
+	for _, product in Products.list("Pass") do
+		player:SetAttribute("Pass" .. product.key, false)
+		if Products.isReady(product.key) then
+			task.spawn(checkPass, player, product.key, product.id)
+		end
+	end
+end
+
+function ProductService.owns(player: Player, key: string): boolean
+	local owned = passes[player]
+	return owned ~= nil and owned[key] == true
+end
+
+-- Owned passes by key. Read only.
+function ProductService.passes(player: Player): { [string]: boolean }
+	return passes[player] or {}
+end
+
+-- Called when a player turns out to own a pass, on join or right after buying it.
+function ProductService.onPassesChanged(fn: (player: Player) -> ())
+	table.insert(passListeners, fn)
+end
+
+-- Called after a purchase made in this server was granted (pass or coin pack).
+function ProductService.onPurchased(fn: (player: Player, key: string) -> ())
+	table.insert(purchaseListeners, fn)
+end
+
+-- A profile that is loaded and will be saved. A player whose load failed plays on defaults that are never stored.
+local function isStored(player: Player): boolean
+	return DataService.get(player) ~= nil and player:GetAttribute("DataReady") == true
+end
+
+-- Opens the Roblox purchase window. Call this only for a request the player made by pressing a button.
+function ProductService.prompt(player: Player, key: any): (boolean, string?)
+	local product = Products.get(key)
+	if not product then
+		return false, "Unknown"
+	end
+	if not Products.isReady(key) then
+		return false, "NotReady"
+	end
+	if product.kind == "Pass" then
+		if ProductService.owns(player, product.key) then
+			return false, "Owned"
+		end
+	elseif not isStored(player) then
+		return false, "NotReady" -- never take Robux for coins that could not be saved
+	end
+	local ok, err = pcall(function()
+		if product.kind == "Pass" then
+			MarketplaceService:PromptGamePassPurchase(player, product.id)
+		else
+			MarketplaceService:PromptProductPurchase(player, product.id)
+		end
+	end)
+	if not ok then
+		warn(`[DD] products: prompt {product.key} failed: {err}`)
+		return false, "NotReady"
+	end
+	return true
+end
+
+local function onPassPromptFinished(player: Player, passId: number, wasPurchased: boolean)
+	local product = Products.byId("Pass", passId)
+	if not product or not wasPurchased or ProductService.owns(player, product.key) then
+		return
+	end
+	setOwned(player, product.key)
+	print(`[DD] products: pass {product.key} bought`)
+	notify(purchaseListeners, player, product.key)
+end
+
+local function waitForProfile(player: Player): boolean
+	local waited = 0
+	while not isStored(player) do
+		if waited >= DATA_WAIT or Players:GetPlayerByUserId(player.UserId) ~= player then
+			return false
+		end
+		task.wait(DATA_POLL)
+		waited += DATA_POLL
+	end
+	return true
+end
+
+local function saveNow(player: Player): boolean
+	for attempt = 0, #SAVE_RETRIES do
+		if attempt > 0 then
+			task.wait(SAVE_RETRIES[attempt])
+		end
+		local ok, saved = pcall(DataService.save, player)
+		if ok and saved == true then
+			return true
+		end
+	end
+	return false
+end
+
+-- PurchaseGranted closes the receipt for good, so it is returned only once the coins and the PurchaseId are stored.
+local function processReceipt(info: any): Enum.ProductPurchaseDecision
+	local notYet = Enum.ProductPurchaseDecision.NotProcessedYet
+	local product = Products.byId("Product", info.ProductId)
+	local coins = if product then product.coins else nil
+	if not product or not coins then
+		warn(`[DD] products: receipt for an unknown product {info.ProductId}`)
+		return notYet
+	end
+	local player = Players:GetPlayerByUserId(info.PlayerId)
+	if not player or not waitForProfile(player) then
+		print(`[DD] products: receipt {product.key} postponed, no profile`)
+		return notYet
+	end
+	local purchaseId = tostring(info.PurchaseId)
+	if not table.find(DataService.get(player).receipts, purchaseId) then
+		-- No yield between the coins and the PurchaseId: every save holds both or neither.
+		local granted = RewardService.grant(player, "Purchase", coins, product.key)
+		if type(granted) ~= "number" or granted <= 0 then
+			return notYet
+		end
+		DataService.update(player, function(profile: any)
+			table.insert(profile.receipts, purchaseId)
+			while #profile.receipts > MAX_RECEIPTS do
+				table.remove(profile.receipts, 1)
+			end
+		end)
+		notify(purchaseListeners, player, product.key)
+	end
+	if not saveNow(player) then
+		warn(`[DD] products: receipt {product.key} granted but not saved yet`)
+		return notYet -- the next call finds the PurchaseId and only saves
+	end
+	print(`[DD] products: receipt {product.key} granted`)
+	return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+
+function ProductService.start()
+	if started then
+		return
+	end
+	started = true
+
+	RewardService.setMultiplier("DoubleCoins", function(player: Player, reason: string): number
+		return if reason == "Match" and ProductService.owns(player, "DoubleCoins") then DOUBLE_COINS else 1
+	end)
+	RewardService.setMultiplier("Vip", function(player: Player, reason: string): number
+		return if reason == "Quest" and ProductService.owns(player, "Vip") then VIP_QUEST else 1
+	end)
+
+	MarketplaceService.PromptGamePassPurchaseFinished:Connect(onPassPromptFinished :: any)
+	MarketplaceService.ProcessReceipt = processReceipt
+
+	Players.PlayerAdded:Connect(onPlayerAdded)
+	Players.PlayerRemoving:Connect(function(player: Player)
+		passes[player] = nil
+	end)
+	for _, player in Players:GetPlayers() do
+		onPlayerAdded(player)
+	end
+
+	local ready = 0
+	for _, product in Products.list() do
+		if Products.isReady(product.key) then
+			ready += 1
+		end
+	end
+	print(`[DD] products: {ready} of {#Products.list()} have an id`)
+end
+
+return ProductService

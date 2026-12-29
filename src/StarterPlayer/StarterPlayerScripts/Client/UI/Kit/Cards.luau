@@ -6,6 +6,7 @@ local Tokens = require(script.Parent:WaitForChild("Tokens")) :: any
 local DiscPatterns = require(
 	script.Parent.Parent.Parent:WaitForChild("Controllers"):WaitForChild("DiscView"):WaitForChild("DiscPatterns")
 ) :: any
+local CosmeticArt = require(script:WaitForChild("CosmeticArt")) :: any
 local COLOR = Tokens.COLOR
 local TEXT = Tokens.TEXT
 local RARITY = Tokens.RARITY
@@ -202,80 +203,16 @@ function Cards.newDiscView(parent: Instance?)
 	}
 end
 
-local function colorsOf(look: any): { Color3 }
-	local colors = look and look.colors
-	return if type(colors) == "table" and #colors > 0 then colors else { COLOR.Text, COLOR.Sub }
-end
-
--- A burst in the colors of the KO effect.
+-- The KO effect as a flat drawing in its own colors.
 function Cards.newKoPicture(parent: Instance?)
 	local frame = squareBox(parent, "Ko")
-	local bits: { Frame } = {}
-	for i = 0, 16 do
-		local angle, reach = i * 2.4, if i == 0 then 0 else 0.14 + (i * 13 % 32) / 100
-		local size = if i == 0 then 0.2 else 0.08
-		local bit = Shapes.make("Frame", frame, {
-			Name = "Bit",
-			AnchorPoint = CENTER,
-			Position = UDim2.fromScale(0.5 + math.cos(angle) * reach, 0.5 + math.sin(angle) * reach),
-			Size = UDim2.fromScale(size, size),
-			Rotation = i * 25,
-		})
-		Shapes.round(bit, UDim.new(if i % 2 == 0 then 0.5 else 0.12, 0))
-		table.insert(bits, bit)
-	end
-	return {
-		frame = frame,
-		set = function(look: any)
-			local colors = colorsOf(look)
-			for i, bit in bits do
-				bit.BackgroundColor3 = colors[(i - 1) % #colors + 1]
-			end
-		end,
-	}
+	return { frame = frame, set = CosmeticArt.newKo(frame) }
 end
 
 -- A disc with its path behind it. The path keeps the team color, as in the arena.
 function Cards.newTrailPicture(parent: Instance?)
 	local frame = squareBox(parent, "Trail")
-	local ribbon = Shapes.make("Frame", frame, {
-		Name = "Ribbon",
-		AnchorPoint = CENTER,
-		Position = UDim2.fromScale(0.42, 0.58),
-		Size = UDim2.fromScale(0.8, 0.16),
-		Rotation = -40,
-		BackgroundColor3 = COLOR.Mine,
-	})
-	Shapes.round(ribbon, UDim.new(0.5, 0))
-	Shapes.make("UIGradient", ribbon, { Transparency = NumberSequence.new(1, 0) })
-	local sparks: { Frame } = {}
-	for i = 1, 7 do
-		local along, side = i / 8, if i % 2 == 0 then 0.09 else -0.09
-		local spark = Shapes.make("Frame", frame, {
-			Name = "Spark",
-			AnchorPoint = CENTER,
-			Position = UDim2.fromScale(0.1 + along * 0.62 + side * 0.6, 0.86 - along * 0.54 + side),
-			Size = UDim2.fromScale(0.04 + along * 0.05, 0.04 + along * 0.05),
-			BackgroundColor3 = COLOR.Mine:Lerp(COLOR.Text, 0.4),
-		})
-		Shapes.round(spark, UDim.new(0.5, 0))
-		table.insert(sparks, spark)
-	end
-	Shapes.icon(frame, "Disc", {
-		AnchorPoint = CENTER,
-		Position = UDim2.fromScale(0.74, 0.31),
-		Size = UDim2.fromScale(0.36, 0.36),
-	})
-	return {
-		frame = frame,
-		set = function(look: any)
-			local plain = not look or look.style == "Ribbon"
-			ribbon.BackgroundTransparency = if plain then 0 else 0.6
-			for _, spark in sparks do
-				spark.Visible = not plain
-			end
-		end,
-	}
+	return { frame = frame, set = CosmeticArt.newTrail(frame) }
 end
 
 -- ---------------------------------------------------------------- cosmetic card

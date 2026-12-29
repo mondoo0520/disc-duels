@@ -1,66 +1,249 @@
 --!strict
--- Shop window. M3 is a shell that says the shop opens soon; the catalog comes in M4.
+-- Shop window: opens and closes it, reads the player's attributes, and talks to ShopService.
 -- Opened only by the player: the lobby button or the kiosk. Closes by itself when a match begins.
+-- What is on screen comes from attributes; answers of the server only unlock the button and show a toast.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
+local Model = require(script:WaitForChild("Model")) :: any
+local View = require(script:WaitForChild("View")) :: any
 
 local POLL = 0.1
 local PROMPT_DISTANCE = 12
+local LOCK_TIME = 1.5 -- longest wait for an answer
+local REQUEST_GAP = 0.35 -- the server takes one request per 0.3 seconds
+local DISC_TURN = 0.7 -- radians per second
+local REASONS = {
+	NotReady = "아직 불러오는 중이에요",
+	NotEnough = "코인이 모자라요",
+	Owned = "이미 가지고 있어요",
+	NotOwned = "아직 가지고 있지 않아요",
+	NotForSale = "코인으로는 살 수 없어요",
+	Unknown = "찾을 수 없는 물건이에요",
+}
+
+type Pending = {
+	action: string,
+	kind: string?,
+	id: string?,
+	key: string?,
+	sent: number,
+	answered: boolean,
+	ok: boolean,
+	held: GuiObject?, -- gamepad selection when it was sent
+}
 
 local Shop = {}
-
-function Shop.build(parent: Instance)
-	local back = Kit.newScreen("ShopShade", 29, Enum.ScreenInsets.None)
-	local gui = Kit.newScreen("Shop", 30, Enum.ScreenInsets.CoreUISafeInsets)
-	local window = Kit.newWindow(gui, "상점")
-	window.dim.Parent = back -- covers the notches too
-	Kit.place(window.frame, {
-		pc = { 0.5, 0.5, 0, 0, 720, 340 },
-		tablet = { 0.5, 0.5, 0, 0, 540, 255 },
-		phone = { 0.5, 0.5, 0, 0, 440, 220 },
-	})
-	local body = Kit.group(window.body, "Soon")
-	Kit.list(body, "Y", 16)
-	Kit.icon(body, "Shop", { Size = UDim2.fromOffset(72, 72), LayoutOrder = 1 })
-	local label = Kit.label(body, "Label", Kit.TEXT.Strong, { LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 40) })
-	label.Text = "상점은 곧 열려요"
-
-	-- B is the dash button in a fight, so it is taken only while the window is open.
-	local context = Instance.new("InputContext")
-	context.Name = "ShopContext"
-	context.Enabled = false
-	context.Priority = 3000
-	context.Sink = true
-	local action = Instance.new("InputAction")
-	action.Name = "CloseAction"
-	action.Type = Enum.InputActionType.Bool
-	local binding = Instance.new("InputBinding")
-	binding.KeyCode = Enum.KeyCode.ButtonB
-	binding.Parent = action
-	action.Parent = context
-	context.Parent = gui
-
-	back.Parent = parent
-	gui.Parent = parent
-	return { gui = gui, back = back, window = window, context = context, action = action }
-end
 
 local started = false
 local opened = false
 local refs: any = nil
 local prompt: ProximityPrompt? = nil
+local request: RemoteEvent? = nil
+
+local view: any = nil
+local tab = 1
+local chosen: { [string]: string } = {}
+local touched = false -- the player picked a card or a tab since the window opened
+local pickNoted = false
+local openedAt = 0
+local pending: Pending? = nil
+local drawQueued = false
+local connections: { RBXScriptConnection } = {}
+
+local function send(...: any)
+	if request then
+		request:FireServer(...)
+	end
+end
+
+local function chosenId(): string?
+	return chosen[Model.KINDS[tab]]
+end
+
+local draw: () -> ()
+
+local function release(mine: Pending)
+	if pending ~= mine then
+		return
+	end
+	pending = nil
+	if not opened then
+		return
+	end
+	draw()
+	-- A locked button cannot hold the gamepad selection, so it is given back here.
+	local held, now = mine.held, GuiService.SelectedObject
+	if held and (now == nil or now == held) then
+		if held.Selectable then
+			GuiService.SelectedObject = held
+		else
+			refs.focus(tab, chosenId())
+		end
+	end
+end
+
+local function tryRelease()
+	local mine = pending
+	if not mine or not mine.answered then
+		return
+	end
+	if mine.ok and not Model.settled(mine.action, mine.kind, mine.id, view) then
+		return -- the attributes are on their way; LOCK_TIME ends the wait otherwise
+	end
+	local left = mine.sent + REQUEST_GAP - os.clock()
+	if left > 0 then
+		task.delay(left, release, mine)
+	else
+		release(mine)
+	end
+end
+
+function draw()
+	if not opened then
+		return
+	end
+	local wasReady = view ~= nil and view.ready
+	view = Model.read(Players.LocalPlayer)
+	if view.ready and not wasReady and not touched then
+		tab, chosen = Model.start(view)
+	end
+	refs.render(view, tab, chosenId(), pending ~= nil)
+	tryRelease()
+end
+
+-- One purchase changes several attributes; they are drawn together.
+local function queueDraw()
+	if drawQueued then
+		return
+	end
+	drawQueued = true
+	task.defer(function()
+		drawQueued = false
+		draw()
+	end)
+end
+
+local function ask(action: string, kind: string?, id: string?, key: string?)
+	if pending or not opened then
+		return
+	end
+	local selected = GuiService.SelectedObject
+	local mine: Pending = {
+		action = action,
+		kind = kind,
+		id = id,
+		key = key,
+		sent = os.clock(),
+		answered = false,
+		ok = false,
+		held = if selected and Kit.holdsSelection(refs.window.frame) then selected else nil,
+	}
+	pending = mine
+	if key then
+		send(action, key)
+	else
+		send(action, kind, id)
+	end
+	draw()
+	task.delay(LOCK_TIME, release, mine)
+end
+
+-- Funnel step 2, once per visit. The server drops a second Track that comes right after the first one.
+local function notePick()
+	if not pickNoted and os.clock() - openedAt > REQUEST_GAP then
+		pickNoted = true
+		send("Track", 2)
+	end
+end
+
+local function setTab(index: number)
+	touched = true
+	local inPage = refs.holdsPage()
+	tab = index
+	draw()
+	if inPage then
+		refs.focus(tab, chosenId())
+	end
+end
+
+local handlers = {
+	onTab = setTab,
+	onPick = function(item: any)
+		touched = true
+		chosen[item.kind] = item.id
+		notePick()
+		draw()
+	end,
+	onAct = function()
+		local kind, id = Model.KINDS[tab], chosenId()
+		if not kind or not id or not view then
+			return
+		end
+		local act = Model.action(Model.item(kind, id), view, pending ~= nil).act
+		if act == "Products" then
+			setTab(Model.PRODUCTS_TAB)
+		elseif act then
+			if act == "Buy" then
+				notePick() -- the card may have been picked for the player
+			end
+			ask(act, kind, id)
+		end
+	end,
+	onPacks = function()
+		setTab(Model.PRODUCTS_TAB)
+	end,
+	onPrompt = function(key: string)
+		ask("Prompt", nil, nil, key)
+	end,
+}
+
+local function onResult(result: any)
+	if type(result) ~= "table" then
+		return
+	end
+	local mine = pending
+	if mine and mine.action == result.action and mine.id == result.id and mine.key == result.key then
+		mine.answered = true
+		mine.ok = result.ok == true
+		tryRelease()
+	end
+
+	local text: string? = nil
+	if result.action == "Purchased" then
+		local name = Model.productName(result.key)
+		text = if name then `샀어요: {name}` else "샀어요"
+	elseif result.ok then
+		text = if result.action == "Buy" then "샀어요" elseif result.action == "Equip" then "꼈어요" else nil
+	elseif result.action == "Prompt" and result.reason == "NotReady" and view and view.ready then
+		text = "아직 준비 중이에요"
+	else
+		text = (REASONS :: any)[result.reason] -- TooFast has no text
+	end
+	-- A Robux purchase can finish after the window was closed. Never during a fight.
+	if text and (opened or (result.action == "Purchased" and not Arena.current())) then
+		refs.toast.show(text)
+	end
+end
+
+function Shop.build(parent: Instance)
+	return View.build(parent, handlers)
+end
 
 local function show(on: boolean)
 	opened = on
-	refs.window.setOpen(on)
 	refs.context.Enabled = on
 	if prompt then
 		prompt.Enabled = not on
 	end
+	refs.window.setOpen(on)
 end
 
 function Shop.isOpen(): boolean
@@ -68,16 +251,47 @@ function Shop.isOpen(): boolean
 end
 
 function Shop.close()
-	if opened then
-		show(false)
+	if not opened then
+		return
 	end
+	show(false)
+	pending = nil
+	refs.toast.frame.Visible = false
+	for _, connection in connections do
+		connection:Disconnect()
+	end
+	table.clear(connections)
 end
 
 function Shop.open()
 	if opened or not refs or Arena.current() then
 		return
 	end
+	local player = Players.LocalPlayer
+	view = Model.read(player)
+	tab, chosen = Model.start(view)
+	touched, pickNoted, openedAt = false, false, os.clock()
 	show(true)
+	draw()
+	refs.reveal(tab, chosenId())
+	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		refs.focus(tab, chosenId())
+	end
+	send("Track", 1)
+
+	for _, name in Model.ATTRIBUTES do
+		table.insert(connections, player:GetAttributeChangedSignal(name):Connect(queueDraw))
+	end
+	local angle = 0
+	table.insert(
+		connections,
+		RunService.RenderStepped:Connect(function(dt: number)
+			if tab == 1 then
+				angle = (angle + dt * DISC_TURN) % (2 * math.pi)
+				refs.turn(angle)
+			end
+		end)
+	)
 	task.spawn(function()
 		while opened do
 			if Arena.current() then
@@ -110,6 +324,9 @@ function Shop.start()
 	refs = Shop.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	refs.window.onClose(Shop.close)
 	refs.action.Pressed:Connect(Shop.close)
+	local remotes = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes")
+	request = remotes:WaitForChild("ShopRequest") :: RemoteEvent
+	;(remotes:WaitForChild("ShopResult") :: RemoteEvent).OnClientEvent:Connect(onResult)
 	addPrompt()
 end
 

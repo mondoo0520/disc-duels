@@ -141,6 +141,7 @@ end
 MatchService.onRoundEnded = MatchHooks.onRoundEnded
 MatchService.onMatchEnded = MatchHooks.onMatchEnded
 MatchService.onPracticeEvent = MatchHooks.onPracticeEvent
+MatchService.onParry = MatchHooks.onParry
 MatchService.setResultProvider = MatchHooks.setResultProvider
 
 -- The simulation has already reset this participant for this round, so its KO belongs to it.
@@ -704,7 +705,9 @@ local function watchParries(match: Match)
 			match.parrySeen[disc] = seq
 			local slot = numberAttribute(disc, "AttackSlot")
 			print(`[DD] {match.name} parry ok: slot {slot} speed {math.round(numberAttribute(disc, "Speed"))}`)
-			local player = if match.mode == "Practice" then playerInSlot(match, slot) else nil
+			local person = playerInSlot(match, slot)
+			MatchHooks.parried({ matchName = match.name, mode = match.mode, slot = slot, player = person })
+			local player = if match.mode == "Practice" then person else nil
 			if player then
 				MatchHooks.practiceEvent({ player = player, kind = "Parry" })
 			end

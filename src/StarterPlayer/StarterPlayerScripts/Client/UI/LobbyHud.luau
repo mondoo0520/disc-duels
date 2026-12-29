@@ -5,6 +5,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -22,6 +23,8 @@ local ROW = 46 -- height of the top row, raised to 44 px on touch screens
 local GAP = 10
 local QUEUE_WIDTH = 520
 local CANCEL_WIDTH = 116
+local OFFLINE_AFTER = 10 -- seconds without loaded data before the player is told
+local COIN_POP = 1.15 -- small enough to stay inside the purse, so the row does not move
 local FILL_KEY = Enum.KeyCode.DPadUp
 local LEAVE_KEY = Enum.KeyCode.DPadDown
 
@@ -61,6 +64,17 @@ local function buildStats(gui: Instance)
 	Kit.list(purse, "X", 0)
 	local least = Kit.make("UISizeConstraint", purse, {})
 	local coins = Kit.newCoins(purse, TEXT.Body)
+	local coinPop = Kit.make("UIScale", coins.frame, { Name = "Pop" })
+
+	-- Loading failed: this visit is not saved, and the player should know.
+	local offline = Kit.label(left, "Offline", TEXT.Small, {
+		LayoutOrder = 3,
+		Visible = false,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromScale(0, 1),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	Kit.edge(offline)
 
 	Kit.onLayout(left, function(class)
 		local row = Kit.touch(ROW)
@@ -68,8 +82,9 @@ local function buildStats(gui: Instance)
 		level.Size = UDim2.fromOffset(if class == "phone" then 156 else 196, row)
 		purse.Size = UDim2.fromOffset(0, row)
 		least.MinSize = Vector2.new(if class == "phone" then 130 else 150, 0)
+		offline.Text = if class == "phone" then "저장 연결\n안 됨" else "저장 연결 안 됨"
 	end)
-	return { frame = left, level = levelLabel, meter = meter, coins = coins }
+	return { frame = left, level = levelLabel, meter = meter, coins = coins, coinPop = coinPop, offline = offline }
 end
 
 local function buildQueue(gui: Instance)
@@ -174,6 +189,11 @@ function LobbyHud.drawStats(refs: any, coins: number, level: number, xp: number,
 	refs.stats.meter.set(xp / math.max(1, toNext))
 end
 
+function LobbyHud.popCoins(refs: any)
+	refs.stats.coinPop.Scale = COIN_POP
+	TweenService:Create(refs.stats.coinPop, Kit.POP, { Scale = 1 }):Play()
+end
+
 -- A gamepad has no pointer in the lobby, so both answers also have a key.
 function LobbyHud.drawKeys(refs: any, input: Enum.PreferredInput)
 	local pad = input == Enum.PreferredInput.Gamepad
@@ -227,6 +247,9 @@ local steppedAt = 0
 local left = false -- pressed cancel: stay quiet until the character steps off
 local askMutedUntil = 0
 local lastRequest = -math.huge
+local startedAt = 0
+local lastCoins: number? = nil
+local coinsGained = false -- shown at the next moment the row is visible
 
 local function request(action: string): boolean
 	local pad = currentPad
@@ -261,6 +284,14 @@ local function update(refs: any)
 		view.ask = false
 	end
 	LobbyHud.draw(refs, view)
+	if coinsGained and view.visible then
+		coinsGained = false
+		LobbyHud.popCoins(refs)
+	end
+	local offline = now - startedAt >= OFFLINE_AFTER and Players.LocalPlayer:GetAttribute("DataReady") ~= true
+	if refs.stats.offline.Visible ~= offline then
+		refs.stats.offline.Visible = offline
+	end
 end
 
 local function onCancel()
@@ -306,6 +337,18 @@ local function watchStats(refs: any)
 		player:GetAttributeChangedSignal(name):Connect(draw)
 	end
 	draw()
+	local function onCoins()
+		local coins = player:GetAttribute("Coins")
+		if type(coins) == "number" then
+			-- The first value is the loaded balance, not a gain.
+			if lastCoins and coins > lastCoins then
+				coinsGained = true
+			end
+			lastCoins = coins
+		end
+	end
+	player:GetAttributeChangedSignal("Coins"):Connect(onCoins)
+	onCoins()
 end
 
 function LobbyHud.start()
@@ -313,6 +356,7 @@ function LobbyHud.start()
 		return
 	end
 	started = true
+	startedAt = os.clock()
 	local refs = LobbyHud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	watchStats(refs)
 	refs.shop.onPress(Shop.open)
