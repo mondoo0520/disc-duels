@@ -374,15 +374,13 @@ local function newWorld(options: any): any
 	end
 
 	-- Modules, loaded on first require
-	local productSource = Shared.Defs.Products.Source
-	if options.ids then
-		local id, replaced = 100, 0
-		productSource, replaced = string.gsub(productSource, "id = %d+,", function()
-			id += 1
-			return `id = {id},`
-		end)
-		assert(replaced == 6, "six products expected")
-	end
+	-- Never the real ids: 101 and up with `ids`, otherwise 0 (products that do not exist yet).
+	local id = 100
+	local productSource, replaced = string.gsub(Shared.Defs.Products.Source, "id = %d+,", function()
+		id += 1
+		return `id = {if options.ids then id else 0},`
+	end)
+	assert(replaced == 6, "six products expected")
 	local modules: { [string]: any } = {
 		Config = Config,
 		Cosmetics = Cosmetics,

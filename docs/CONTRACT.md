@@ -267,7 +267,7 @@ M3부터는 그때 표를 늘린다.
 | KO 기록 | HumanoidRootPart Attribute `KOBySlot`(맞힌 원반의 `AttackSlot`, 강제 KO면 0), `KOBounces`(그 원반의 `Bounces`). `KO`와 같은 스텝에 서버가 쓰고 라운드 초기화 때 비운다 | A | M2 |
 | 결과 알림 | `MatchService.onRoundEnded(fn)`, `MatchService.onMatchEnded(fn)`. 서버 안에서만 쓰는 콜백 등록. 인자는 표 하나: 매치 이름, 모드, 봇전 여부, 이긴 팀(무승부 0), 점수, 참가자별 `{id, team, isBot, koBySlot, koBounces}`, 걸린 시간, 기권 여부. 보상, 과제, 연승, 리더보드, 분석 이벤트가 여기에 붙는다 | B | M2 |
 | 코인 지급 | 서버 함수 하나(`RewardService.grant(player, reason, base)`)로만 코인이 들어온다. 배수가 이 한 곳에서 걸린다 | 데이터 파트 | M4 |
-| 상품 칸 | `ReplicatedStorage.Shared.Defs.Products`: 키(`DoubleCoins`, `Vip`, `LimitedBundle`, `CoinsSmall`, `CoinsMedium`, `CoinsLarge`), 종류, id(처음에는 0), 초안 가격. id가 0이면 버튼은 "준비 중" | 리드 | M4 |
+| 상품 칸 | `ReplicatedStorage.Shared.Defs.Products`: 키(`DoubleCoins`, `Vip`, `LimitedBundle`, `CoinsSmall`, `CoinsMedium`, `CoinsLarge`), 종류, id(2026-12-30에 여섯 개 모두 넣음), 만들 때의 가격. id가 0이면 버튼은 "준비 중" | 리드 | M4 |
 | 보이는 자리 | 라운드 결과의 KO 이펙트 이름 한 줄, 승리 화면(승자 4초), 결과 창의 코인 내역 줄("코인 2배" 줄 포함), 로비의 상점 키오스크와 "오늘의 상점" 전광판 | C, B | M3 |
 | UI 부품 | 재화 표시, 가격표, 꾸미기 카드, 등급 색, "준비 중" 버튼 상태 | UI 파트 | M3 |
 
@@ -993,3 +993,4 @@ M4와 M5를 다 만든 뒤 처음으로 띄워 보고, 로직 테스트와 코�
 - 봇하고만 붙은 매치의 "재대결" 버튼에는 숫자를 붙이지 않는다. 사람이 둘 이상이면 "재대결 1/2"처럼 나온다.
 - 상점 프롬프트는 키오스크에서 8스터드 안에서만 뜬다 (전에는 12). 1v1 패드가 7.5스터드 옆에서 시작해서, 대기하는 사람에게도 떴다.
 - 받아치기 쿨타임 표시(`Input.Abilities`): 누른 스텝에서 바로 성공하면 `ParryReadyAt`이 지금 시각으로 뛴다. 그때는 `ParryUntil`이 이미 0이므로 새 쿨타임으로 세지 않는다.
+- 로벅스 상품 여섯 개의 id가 `Shared.Defs.Products`에 있다 (2026-12-30). 가격은 Roblox에서 읽어 보여 준다. `ShopTests`는 진짜 id를 쓰지 않고 스스로 0이나 101번부터를 넣는다. VIP의 과제 코인 배수는 일일 과제만이 아니라 초보 과제에도 걸린다.

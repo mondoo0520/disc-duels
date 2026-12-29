@@ -1,7 +1,7 @@
 --!strict
--- Robux products. The user creates them on Roblox and writes the ids here; nothing else changes.
--- While an id is 0 the product does not exist yet: buttons read "준비 중" and no purchase prompt opens.
--- Prices are drafts for the user (PLAN.md 8.2); the real price is set where the product is created.
+-- Robux products, created on Roblox on 2026-12-30. They cannot be deleted there: look them up before making another.
+-- An id of 0 means the product does not exist: its button reads "준비 중" and no purchase prompt opens.
+-- The real price is set on Roblox and read from there; `price` is what it was created with.
 -- Owned by the lead.
 
 export type Kind = "Pass" | "Product"
@@ -9,20 +9,20 @@ export type Kind = "Pass" | "Product"
 export type Product = {
 	key: string,
 	kind: Kind, -- Pass: game pass, owned forever. Product: developer product, bought again and again.
-	id: number, -- 0 until the user has created it
-	price: number, -- draft price in Robux, shown only when the id is 0
+	id: number, -- 0 while it does not exist
+	price: number, -- price in Robux at creation, shown only when the id is 0
 	name: string, -- shown to players
 	note: string, -- one line under the name
 	coins: number?, -- coin packs only
 }
 
 local ITEMS: { Product } = {
-	{ key = "DoubleCoins", kind = "Pass", id = 0, price = 149, name = "코인 2배", note = "매치에서 받는 코인이 두 배" },
-	{ key = "Vip", kind = "Pass", id = 0, price = 199, name = "VIP", note = "칭호, 전용 궤적, 일일 과제 보상 +50%" },
-	{ key = "LimitedBundle", kind = "Pass", id = 0, price = 249, name = "한정 꾸미기 묶음", note = "원반, 궤적, KO 이펙트 한 벌" },
-	{ key = "CoinsSmall", kind = "Product", id = 0, price = 49, name = "코인 500", note = "고급 꾸미기 하나 값", coins = 500 },
-	{ key = "CoinsMedium", kind = "Product", id = 0, price = 129, name = "코인 1,500", note = "희귀 하나에 고급 하나 값", coins = 1500 },
-	{ key = "CoinsLarge", kind = "Product", id = 0, price = 299, name = "코인 4,000", note = "전설 KO 이펙트 하나 값", coins = 4000 },
+	{ key = "DoubleCoins", kind = "Pass", id = 2135228654, price = 149, name = "코인 2배", note = "매치에서 받는 코인이 두 배" },
+	{ key = "Vip", kind = "Pass", id = 2134867926, price = 199, name = "VIP", note = "칭호, 전용 궤적, 일일 과제 보상 +50%" },
+	{ key = "LimitedBundle", kind = "Pass", id = 2134696167, price = 249, name = "한정 꾸미기 묶음", note = "원반, 궤적, KO 이펙트 한 벌" },
+	{ key = "CoinsSmall", kind = "Product", id = 3755671011, price = 49, name = "코인 500", note = "고급 꾸미기 하나 값", coins = 500 },
+	{ key = "CoinsMedium", kind = "Product", id = 3755671023, price = 129, name = "코인 1,500", note = "희귀 하나에 고급 하나 값", coins = 1500 },
+	{ key = "CoinsLarge", kind = "Product", id = 3755671033, price = 299, name = "코인 4,000", note = "전설 KO 이펙트 하나 값", coins = 4000 },
 }
 
 local byKey: { [string]: Product } = {}
@@ -46,7 +46,7 @@ function Products.list(kind: Kind?): { Product }
 	return out
 end
 
--- True once the user has created the product and written its id above.
+-- True once the product exists and its id is written above.
 function Products.isReady(key: any): boolean
 	local item = Products.get(key)
 	return item ~= nil and item.id > 0
