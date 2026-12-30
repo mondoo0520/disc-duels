@@ -43,3 +43,15 @@
 
 - 무슨 일이 있었나: 연습장 나가기 키를 클라이언트에서 만든 `InputContext`와 `InputAction`으로 받았다 (`get_best_practices`가 UI 키에도 Input Action System을 권한다). 하위 에이전트가 실제로 X를 눌러 나가 보니, 그 뒤로 서버가 그 사람의 이동, 조준, 던지기를 하나도 못 받았다. 서버 콘솔에는 `Unknown action nil`이 초당 60줄 찍혔다. 디버그 훅으로 매치를 끝내던 앞선 테스트에서는 안 나왔고, 콘솔의 그 줄은 키보드 도구가 찍는 것으로 잘못 보고 넘겼다.
 - 고칠 문장 (Server Authority를 다루는 절에 추가): "Server Authority를 켠 플레이스에서는 `InputContext`와 `InputAction`을 서버만 만든다. 창 닫기나 나가기처럼 UI 버튼을 대신하는 키는 클라이언트에서 `UserInputService.InputBegan`으로 받는다. 서버 콘솔에 `Unknown action nil`이 보이면 클라이언트가 만든 액션부터 찾는다."
+
+아래 둘은 2026-12-30, 두 명 대전을 처음 돌리면서 나온 것이다.
+
+## 9. 3절: 두 명 테스트를 Studio 안에서 에이전트 혼자 할 수 있다
+
+- 무슨 일이 있었나: 사람 둘이 붙는 매치는 사람이 해 봐야 안다고 미뤄 뒀다. `StudioTestService:ExecuteMultiplayerTestAsync(2, …)`로 서버 하나와 클라이언트 둘을 띄우니 도구만으로 끝까지 볼 수 있었고, 몇 분 만에 "둘이 같은 판에 서면 영원히 안 만난다"는, 대전 게임이 안 되는 버그가 나왔다. 봇전, 로직 테스트 1,790개, 플레이 테스트 여러 번이 모두 놓친 것이다.
+- 고칠 문장 (3절, 테스트 단계에 추가): "플레이어끼리 만나는 게임은 테스트 단계에서 두 명 테스트를 한 번 한다. Edit에서 `task.spawn` 안에 `StudioTestService:ExecuteMultiplayerTestAsync(2, 이름)`을 부르고, 끝나면 서버에서 `EndTest`를 부른다. 창이 셋 더 뜨고 메모리를 4GB쯤 쓰니 한 번에 한 세션만 한다. 처음 온 사람처럼 둘 다 시작 자리에서 걸어가게 하고, 디버그 훅으로 매치를 바로 열지 않는다."
+
+## 10. 10절: 일하는 도중에 Studio 새 버전이 깔리는 경우
+
+- 무슨 일이 있었나: 첫 두 명 테스트는 됐는데 8분 뒤 두 번째는 "The version of Roblox Studio is out of date" 창에서 멈췄다. 새 버전은 이미 옆 폴더에 깔려 있었다. `roblox-studio:` 주소는 옛 버전을 열었다.
+- 고칠 문장 (추가): "새로 뜨는 Studio 창이 버전이 오래됐다며 멈추면, 저장하고 자기 창만 닫은 뒤 `Roblox\Versions`의 새 버전 폴더에 있는 `RobloxStudioBeta.exe`에 플레이스 주소를 넘겨 연다. 다른 게임의 창은 닫지 않는다. `studio_id`가 바뀐다."

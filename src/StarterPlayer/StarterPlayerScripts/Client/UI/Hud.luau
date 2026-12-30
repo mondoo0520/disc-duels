@@ -33,6 +33,7 @@ local SUDDEN_NOTE = "원반이 더 빨라지고 더 많이 튕긴다"
 local RULE_NOTE = string.format("원반으로 맞혀요 · %d점 먼저 따면 승리", Config.WinScore)
 local CLOCK_NOTE = "가운데 숫자가 0이 되면 서든데스"
 local LOST_NOTE = "원반에 맞으면 아웃! 받아치거나 대시로 피해요"
+local OUT_NOTE = "아웃! 이번 라운드는 팀원을 지켜봐요"
 
 -- What is on screen. Reused every frame; `draw` writes only what changed.
 export type View = {
@@ -495,7 +496,11 @@ local function readRound(match: Folder, id: number, mine: number, theirs: number
 		wasSudden = view.sudden
 	end
 	local root = Arena.localRoot()
-	view.crosshair = untilLive <= 0 and root ~= nil and root:GetAttribute("KO") ~= true
+	local out = root ~= nil and root:GetAttribute("KO") == true
+	view.crosshair = untilLive <= 0 and root ~= nil and not out
+	if out and untilLive <= 0 and match:GetAttribute("Mode") == "2v2" then
+		setNotice(OUT_NOTE, POLL) -- the camera is on the teammate now
+	end
 end
 
 local function readRoundEnd(match: Folder, slot: number, myTeam: number, mine: number, theirs: number)

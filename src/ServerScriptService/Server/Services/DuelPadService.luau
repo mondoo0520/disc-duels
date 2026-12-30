@@ -123,16 +123,20 @@ end
 
 local function stepPad(pad: PadEntry, now: number)
 	local logic = pad.logic
-	local changedA, changedB
-	pad.a.count, changedA = PadLogic.updateQueue(pad.a.queue, pad.a.standing, pad.perSide)
-	pad.b.count, changedB = PadLogic.updateQueue(pad.b.queue, pad.b.standing, pad.perSide)
+	local changed
+	if pad.b.plate then
+		pad.a.count, pad.b.count, changed =
+			PadLogic.updateSides(pad.a.queue, pad.b.queue, pad.a.standing, pad.b.standing, pad.perSide)
+	else
+		pad.a.count, changed = PadLogic.updateQueue(pad.a.queue, pad.a.standing, pad.perSide)
+	end
 	local lastStartAt = logic.startAt
 	local ready = PadLogic.step(logic, now, {
 		countA = pad.a.count,
 		countB = pad.b.count,
 		needA = pad.perSide,
 		needB = if pad.b.plate then pad.perSide else 0,
-		changed = changedA or changedB,
+		changed = changed,
 	}, Config.PadStartDelay, Config.PadBotOfferAfter)
 	if logic.state == "Starting" and logic.startAt ~= lastStartAt then
 		print(`[DD] pad {pad.model.Name}: starting ({pad.model:GetAttribute("PadMode")})`)

@@ -83,6 +83,31 @@ do
 	count, changed = PadLogic.updateQueue(queue, {}, 1)
 	check("empty again", count == 0 and changed and #queue == 0)
 
+	local a, b = {}, {}
+	local countA, countB
+	countA, countB, changed = PadLogic.updateSides(a, b, { "p" }, {}, 1)
+	check("1v1: the first one sits on the own side", countA == 1 and countB == 0 and changed)
+	countA, countB, changed = PadLogic.updateSides(a, b, { "p", "q" }, {}, 1)
+	check("1v1: two on one plate play each other", countA == 1 and countB == 1 and changed and a[1] == "p" and b[1] == "q")
+	countA, countB, changed = PadLogic.updateSides(a, b, { "q" }, { "p" }, 1)
+	check("1v1: swapping plates changes nothing", a[1] == "p" and b[1] == "q" and not changed)
+	countA, countB, changed = PadLogic.updateSides(a, b, { "q", "r" }, { "p" }, 1)
+	check("1v1: a third one waits", countA == 1 and countB == 1 and not changed and #a + #b == 3)
+	countA, countB, changed = PadLogic.updateSides(a, b, { "q", "r" }, {}, 1)
+	check("1v1: and moves up when a seat gets free", countA == 1 and countB == 1 and changed and a[1] ~= b[1])
+	countA, countB, changed = PadLogic.updateSides(a, b, {}, {}, 1)
+	check("1v1: nobody left", countA == 0 and countB == 0 and changed and #a + #b == 0)
+	countA, countB = PadLogic.updateSides(a, b, { "p" }, { "q" }, 1)
+	check("1v1: one on each plate", countA == 1 and countB == 1 and a[1] == "p" and b[1] == "q")
+	table.clear(a)
+	table.clear(b)
+	countA, countB = PadLogic.updateSides(a, b, { "p", "q" }, {}, 2)
+	check("2v2: friends on one plate stay a team", countA == 2 and countB == 0)
+	countA, countB = PadLogic.updateSides(a, b, { "p", "q", "r" }, {}, 2)
+	check("2v2: the third one joins the other team", countA == 2 and countB == 1 and b[1] == "r")
+	countA, countB = PadLogic.updateSides(a, b, { "p", "r" }, {}, 2)
+	check("2v2: and comes back when the own side has room", countA == 2 and countB == 0)
+
 	local function input(a: number, b: number, changedNow: boolean?): any
 		return { countA = a, countB = b, needA = 1, needB = 1, changed = changedNow == true }
 	end

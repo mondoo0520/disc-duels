@@ -229,11 +229,18 @@ function MatchResult.build(parent: Instance)
 		tablet = { 0.3, 0, 0, 130, 380, 36, 0.5, 0 },
 		phone = { 0.297, 0, 0, 62, 220, 30, 0.5, 0 },
 	})
+	local left = Kit.label(gui, "Left", TEXT.Body, { Text = "상대가 나갔어요", Visible = false })
+	Kit.edge(left)
+	Kit.place(left, {
+		pc = { 0.3177, 0, 0, 238, 700, 32, 0.5, 0 },
+		tablet = { 0.3, 0, 0, 165, 380, 26, 0.5, 0 },
+		phone = { 0.297, 0, 0, 91, 220, 22, 0.5, 0 },
+	})
 	local plate = buildPlate(gui)
 	local panel = buildPanel(gui)
 	back.Parent = parent
 	gui.Parent = parent
-	return { back = back, gui = gui, title = title, final = final, plate = plate, panel = panel }
+	return { back = back, gui = gui, title = title, final = final, left = left, plate = plate, panel = panel }
 end
 
 export type Winner = {
@@ -298,6 +305,7 @@ function MatchResult.drawRewards(panel: any, data: any, levelBefore: number?)
 		local dim = view.id == "Double" and not (type(data) == "table" and data.doubled == true)
 		if dim then
 			coins = total -- what the pass would have added; it doubles the match coins
+			name ..= "가 있으면"
 		end
 		view.name.Text = name
 		view.coins.Text = if coins > 0 then "+" .. Kit.comma(coins) else NONE
@@ -322,8 +330,12 @@ function MatchResult.drawRewards(panel: any, data: any, levelBefore: number?)
 	panel.meter.set(inLevel / toNext)
 end
 
--- `agreed` of `humans` want a rematch; `mine` is my own answer.
-function MatchResult.drawRematch(panel: any, agreed: number, humans: number, mine: boolean)
+-- `agreed` of `humans` want a rematch; `mine` is my own answer. `alone`: the other team has left the game.
+function MatchResult.drawRematch(panel: any, agreed: number, humans: number, mine: boolean, alone: boolean?)
+	if alone then
+		panel.rematch.set("상대 없음", "Off")
+		return
+	end
 	-- Alone against bots there is nobody to wait for, so no count.
 	local text = if humans > 1 then string.format("재대결 %d/%d", agreed, humans) else "재대결"
 	panel.rematch.set(text, if mine then "Off" else "Main")
@@ -455,8 +467,13 @@ end
 
 local function poll(refs: any, match: Folder, slot: number)
 	local agreed, humans = 0, 0
+	local myTeam = MatchState.teamOf(match, slot)
+	local alone = true
 	for i = 1, MatchState.MAX_SLOTS do
 		local id = MatchState.idOf(match, i)
+		if id ~= 0 and MatchState.teamOf(match, i) ~= myTeam then
+			alone = false
+		end
 		if id ~= 0 and MatchState.getPlayer(id) then
 			humans += 1
 			if match:GetAttribute("Rematch" .. i) == true then
@@ -464,7 +481,8 @@ local function poll(refs: any, match: Folder, slot: number)
 			end
 		end
 	end
-	MatchResult.drawRematch(refs.panel, agreed, humans, match:GetAttribute("Rematch" .. slot) == true)
+	refs.left.Visible = alone
+	MatchResult.drawRematch(refs.panel, agreed, humans, match:GetAttribute("Rematch" .. slot) == true, alone)
 
 	-- A gamepad needs a selected button to start from.
 	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad and not GuiService.MenuIsOpen then
@@ -493,6 +511,10 @@ local function update(refs: any, dt: number)
 	refs.plate.turn(angle)
 
 	local now = Workspace:GetServerTimeNow()
+	if os.clock() >= nextPoll then
+		nextPoll = os.clock() + POLL
+		poll(refs, match, slot)
+	end
 	if not panelOpen then
 		if now - startedAt < Config.ResultShowcaseTime then
 			return
@@ -511,10 +533,6 @@ local function update(refs: any, dt: number)
 	if seconds ~= shownSeconds then
 		shownSeconds = seconds
 		refs.panel.clock.Text = if endsAt > 0 then string.format("%d초 뒤 로비로", seconds) else ""
-	end
-	if os.clock() >= nextPoll then
-		nextPoll = os.clock() + POLL
-		poll(refs, match, slot)
 	end
 end
 

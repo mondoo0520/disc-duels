@@ -33,6 +33,10 @@ local BODY_NEAR, BODY_FAR = 4, 8.5 -- studs from the camera to the pivot: fully 
 local BODY_FADE = 0.65
 local SQUEEZE_SIDE = 0.6 -- share of the shoulder shift given up when fully pushed in, so my body stays on screen
 
+-- Two against two: once I am out, the view moves on to the teammate who still fights.
+local WATCH_AFTER = 0.9 -- seconds on my own knockout first
+local WATCH_BLEND = 0.35
+
 -- Result stage: the winner stands at 30% of the screen width, the result panel covers the right side.
 local SHOW_X = -0.4 -- screen position of the winner, -1 left edge .. 1 right edge
 local SHOW_PITCH = math.rad(-6)
@@ -78,6 +82,9 @@ local pull = 0 -- studs the walls take off the camera distance
 local facedRound: number? = nil
 local facedCharacter: Model? = nil
 local faceUntil = 0
+
+local outAt: number? = nil -- os.clock of my knockout in this round
+local watched: BasePart? = nil -- teammate the view is on
 
 -- Back in the lobby the view turns to ExitFace once (toward the pads), like faceRound does for a round.
 local homeMatch: Folder? = nil
@@ -300,6 +307,39 @@ local function faceRound(match: Folder, slot: number, base: CFrame, focus: Vecto
 		end
 	end
 	return Camera.facing(base, focus, match:GetAttribute("Face" .. slot)) or base
+end
+
+local function livingAlly(match: Folder, slot: number): BasePart?
+	local team = MatchState.teamOf(match, slot)
+	for other = 1, MatchState.MAX_SLOTS do
+		if other ~= slot and MatchState.teamOf(match, other) == team then
+			local root: BasePart? = MatchState.getRoot(MatchState.idOf(match, other))
+			if root and root:GetAttribute("KO") ~= true then
+				return root
+			end
+		end
+	end
+	return nil
+end
+
+-- From my character to the one the view follows. Zero unless I am out and a teammate is (or was) left.
+local function watchOffset(match: Folder, slot: number): Vector3
+	local root = Arena.localRoot()
+	if not root or root:GetAttribute("KO") ~= true then
+		outAt, watched = nil, nil
+		return Vector3.zero
+	end
+	local now = os.clock()
+	local since = outAt or now
+	outAt = since
+	local t = math.clamp((now - since - WATCH_AFTER) / WATCH_BLEND, 0, 1)
+	-- When the teammate goes down too the view stays there: that knockout ends the round.
+	local ally = if t > 0 then livingAlly(match, slot) or watched else nil
+	if not ally or not ally:IsDescendantOf(Workspace) then
+		return Vector3.zero
+	end
+	watched = ally
+	return (ally.Position - root.Position) * (1 - (1 - t) ^ 3)
 end
 
 -- Slot the result stage shows: me when my team won, otherwise ShowcaseSlot (my own slot when unknown).
@@ -550,6 +590,9 @@ local function step(dt: number)
 	local focus = camera.Focus.Position
 	if active and match and slot then
 		base = faceRound(match, slot, base, focus)
+		local offset = watchOffset(match, slot)
+		base += offset
+		focus += offset
 	end
 	local pivot, distance, allowed = Camera.shoulder(base, focus, weight, castArena)
 	pull = math.max(distance - allowed, pull * math.exp(-RECOVER_RATE * dt))

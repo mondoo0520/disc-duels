@@ -56,6 +56,54 @@ function PadLogic.updateQueue(queue: { any }, standing: { any }, seats: number):
 	return count, changed
 end
 
+-- Two plates, one match: whoever finds the own side full takes a free seat on the other side. People walk
+-- onto the nearer plate, so without this two of them would wait there for each other forever.
+-- Returns the seats taken on both sides and whether the seated people changed.
+function PadLogic.updateSides(a: { any }, b: { any }, onA: { any }, onB: { any }, seats: number): (number, number, boolean)
+	local beforeA = table.move(a, 1, math.min(#a, seats), 1, {})
+	local beforeB = table.move(b, 1, math.min(#b, seats), 1, {})
+	for _, queue in { a, b } do
+		for i = #queue, 1, -1 do
+			if not table.find(onA, queue[i]) and not table.find(onB, queue[i]) then
+				table.remove(queue, i)
+			end
+		end
+	end
+	-- Back to the side of the plate under the feet as soon as it has a free seat.
+	local function moveBack(from: { any }, to: { any }, standing: { any })
+		for i = #from, 1, -1 do
+			if #to < seats and table.find(standing, from[i]) then
+				table.insert(to, table.remove(from, i))
+			end
+		end
+	end
+	moveBack(a, b, onB)
+	moveBack(b, a, onA)
+	local function arrive(standing: { any }, own: { any }, other: { any })
+		for _, who in standing do
+			if not table.find(a, who) and not table.find(b, who) then
+				table.insert(if #own < seats or #other >= seats then own else other, who)
+			end
+		end
+	end
+	arrive(onA, a, b)
+	arrive(onB, b, a)
+	-- Someone who waited behind a full side.
+	local function spill(from: { any }, to: { any })
+		while #from > seats and #to < seats do
+			table.insert(to, table.remove(from, seats + 1))
+		end
+	end
+	spill(a, b)
+	spill(b, a)
+	local countA, countB = math.min(#a, seats), math.min(#b, seats)
+	local changed = countA ~= #beforeA or countB ~= #beforeB
+	for i = 1, seats do
+		changed = changed or (i <= countA and a[i] ~= beforeA[i]) or (i <= countB and b[i] ~= beforeB[i])
+	end
+	return countA, countB, changed
+end
+
 function PadLogic.new(): Pad
 	return { state = "Idle", startAt = 0, waitSince = nil, retryAt = 0, offer = false, fill = false }
 end
