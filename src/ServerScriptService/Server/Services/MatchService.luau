@@ -374,6 +374,7 @@ function MatchService.startMatch(options: StartOptions): (string?, string?)
 		if #bots > 0 and not isPractice then botLevel else nil,
 		exitFacing()
 	)
+	folder:SetAttribute("ArenaName", template.Name) -- the loading screen names the place
 	local match: Match = {
 		name = name,
 		arenaIndex = arenaIndex,
@@ -533,6 +534,22 @@ local function cancel(match: Match, reason: string)
 	if match.mode ~= "Practice" then
 		MatchHooks.matchEnded(makeResult(match, 0, match.firstLiveAt, false, true))
 	end
+end
+
+-- The only person of a match against bots walks out: a loss without pay, like leaving the game,
+-- but the match closes the usual way and brings them home.
+local function giveUp(match: Match, p: Participant)
+	if match.firstLiveAt == 0 then
+		cancel(match, "left before the first round")
+		return
+	end
+	local winner = 3 - p.team
+	p.gone = true -- in the result only
+	local result = makeResult(match, winner, match.firstLiveAt, true, false)
+	p.gone = false
+	print(`[DD] {match.name} over: slot{p.slot} gave up at {match.scores[1]}-{match.scores[2]}`)
+	beginClosing(match)
+	MatchHooks.matchEnded(result)
 end
 
 -- Same folder, same arena, new match for everyone who listens.
@@ -746,6 +763,17 @@ local function watchPracticeHits(match: Match)
 	end
 end
 
+-- A disc rests on the person it touched for Config.ParryGrace before it lands (contract 18.1).
+local function isStrikePending(match: Match): boolean
+	local discs = match.folder:FindFirstChild("Discs")
+	for _, disc in if discs then discs:GetChildren() else {} do
+		if numberAttribute(disc, "StrikeAt") > 0 then
+			return true
+		end
+	end
+	return false
+end
+
 local function stepRound(match: Match)
 	if time() < match.liveAt then
 		return
@@ -775,6 +803,9 @@ local function stepRound(match: Match)
 	end
 	if not out1 and not out2 then
 		return
+	end
+	if not (out1 and out2) and isStrikePending(match) then
+		return -- both may go out: wait until the other disc has landed or was parried
 	end
 	local team = 0
 	if out1 and out2 then
@@ -930,7 +961,7 @@ local function onMatchRequest(player: Player, action: unknown)
 	end
 	local match = matchOfPlayer[player]
 	local p = if match then participantOf(match, player) else nil
-	if not match or not p or not MatchRules.canRequest(action, match.mode, match.phase) then
+	if not match or not p or not MatchRules.canRequest(action, match.mode, match.phase, countPeople(match) == 1) then
 		return
 	end
 	if action == "Rematch" then
@@ -938,8 +969,10 @@ local function onMatchRequest(player: Player, action: unknown)
 		match.folder:SetAttribute("Rematch" .. p.slot, true)
 	elseif action == "ToLobby" then
 		leaveResult(match)
-	elseif action == "Leave" then
+	elseif match.mode == "Practice" then
 		beginClosing(match)
+	elseif MatchRules.decidedWinner(match.scores, Config.WinScore) == 0 then -- else the result is on its way
+		giveUp(match, p)
 	end
 end
 

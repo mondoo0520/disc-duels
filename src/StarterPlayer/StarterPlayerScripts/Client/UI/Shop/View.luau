@@ -8,6 +8,7 @@ local Catalog = require(script.Parent:WaitForChild("Catalog")) :: any
 local Detail = require(script.Parent:WaitForChild("Detail")) :: any
 local Model = require(script.Parent:WaitForChild("Model")) :: any
 local Products = require(script.Parent:WaitForChild("Products")) :: any
+local Dock = require(script.Parent.Parent:WaitForChild("LobbyHud"):WaitForChild("Dock")) :: any
 
 local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
@@ -100,6 +101,15 @@ function View.build(parent: Instance, handlers: Handlers)
 
 	local toast = Kit.newToast(gui)
 	toast.frame.ZIndex = 5
+	-- In the header while the window is open, so no price is covered. A purchase can finish after the window was
+	-- closed: the message sits above the lobby menu then.
+	local function placeToast()
+		toast.frame.Position = if frame.Visible
+			then UDim2.new(0.5, 0, 0.5, -frame.Size.Y.Offset / 2 + 68)
+			else UDim2.new(0.5, 0, 1, -Dock.top(Kit.device()))
+	end
+	Kit.onLayout(toast.frame, placeToast)
+	frame:GetPropertyChangedSignal("Visible"):Connect(placeToast)
 
 	local catalogs: { [number]: any } = {} -- built the first time a tab is seen
 	local shownTab = 0

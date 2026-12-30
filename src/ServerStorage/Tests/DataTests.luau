@@ -1300,7 +1300,7 @@ do -- definitions and the daily draw
 	equal(
 		"goals",
 		table.concat(goals, ","),
-		"starter_parry 3,starter_match 1,starter_win 1,starter_shop 1,daily_parry 10,daily_bounce 3,daily_win 3,daily_play 5,daily_rounds 10,daily_practice 5"
+		"starter_match 1,starter_win 1,starter_parry 3,starter_shop 1,daily_parry 10,daily_bounce 3,daily_win 3,daily_play 5,daily_rounds 10,daily_practice 5"
 	)
 	check("50 coins each", pay)
 	check("get refuses garbage", QuestDefs.get("x") == nil and QuestDefs.get(5) == nil and QuestDefs.get(nil) == nil and QuestDefs.get({}) == nil)
@@ -1339,7 +1339,7 @@ do -- parries, claiming
 	)
 	local view = world.view(player)
 	check("four starter and three daily lines", #view.starter == 4 and #view.daily == 3 and view.day == day)
-	local first = view.starter[1] or {}
+	local first = view.starter[3] or {}
 	check(
 		"one line",
 		first.id == "starter_parry" and first.progress == 0 and first.goal == 3 and first.claimed == false and first.reward == 50

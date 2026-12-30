@@ -38,6 +38,7 @@ local function clearState(root: BasePart, ko: boolean)
 	root:SetAttribute("KOAt", 0)
 	root:SetAttribute("KOBySlot", 0)
 	root:SetAttribute("KOBounces", 0)
+	root:SetAttribute("KOParried", false)
 	root:SetAttribute("ThrowWasHeld", false)
 	root:SetAttribute("TouchThrowWasHeld", false)
 	clearTimers(root)
@@ -76,7 +77,7 @@ local function resetParticipant(match: Folder, slot: number, root: BasePart, hum
 end
 
 -- Practice: back up after Config.PracticeRevive, people where they fell, bots at their spawn.
--- KOBySlot and KOBounces stay until the next KO or round. The held-button attributes stay too,
+-- KOBySlot, KOBounces and KOParried stay until the next KO or round. The held-button attributes stay too,
 -- or a button held through the KO would throw at once.
 local function reviveIfDue(match: Folder, slot: number, id: number, root: BasePart, humanoid: Humanoid)
 	if root:GetAttribute("KO") ~= true or not MatchState.isLive(match) then

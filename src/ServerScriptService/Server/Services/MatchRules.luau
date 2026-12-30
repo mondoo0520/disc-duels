@@ -143,11 +143,15 @@ function MatchRules.resultDecision(votes: { Vote }, timedOut: boolean): "Wait" |
 end
 
 -- Which MatchRequest actions a participant may use right now. `action` comes from the client.
-function MatchRules.canRequest(action: any, mode: string, phase: string): boolean
+-- `alone`: there is no other person in the match, so nobody is left standing when they go.
+function MatchRules.canRequest(action: any, mode: string, phase: string, alone: boolean?): boolean
 	if action == "Rematch" or action == "ToLobby" then
 		return mode ~= "Practice" and phase == "Result"
 	elseif action == "Leave" then
-		return mode == "Practice" and phase ~= "Closing"
+		if mode == "Practice" then
+			return phase ~= "Closing"
+		end
+		return alone == true and (phase == "Round" or phase == "RoundEnd")
 	end
 	return false
 end

@@ -2,6 +2,7 @@
 -- Over-the-shoulder view during a match, layered on top of the default camera (CameraType Custom).
 -- The default camera reads only the rotation back from CurrentCamera and rebuilds the position from its
 -- subject every frame, so the shoulder shift never adds up and a new rotation written here is kept.
+-- Walls behind my back do not push the camera in: they turn see-through (Camera.SeeThrough).
 -- Never writes to the character or the Humanoid: those are predicted.
 
 local GuiService = game:GetService("GuiService")
@@ -14,6 +15,7 @@ local MatchState = (require :: any)(
 	game:GetService("ReplicatedStorage"):WaitForChild("Simulation"):WaitForChild("MatchState")
 )
 local Arena = require(script.Parent.Arena)
+local SeeThrough = require(script:WaitForChild("SeeThrough")) :: any
 
 local STEP_NAME = "DiscDuelsCamera"
 local SHOULDER_RIGHT = 2.2
@@ -27,10 +29,11 @@ local HOME_TIMEOUT = 4 -- after a match the view waits this long for the charact
 local HOME_RADIUS = 12 -- same as Config.ExitRadius
 local CAST_RADIUS = 0.5
 local CAST_SKIN = 0.05
-local RECOVER_RATE = 8 -- how fast the camera backs off again after a wall pushed it in
--- A wall can push the camera onto my own back. The body turns see-through before it covers the arena.
+local RECOVER_RATE = 8 -- how fast the camera backs off again after the floor pushed it in
+-- Looking up, the floor pushes the camera onto my own back. The body turns see-through before it covers the arena.
 local BODY_NEAR, BODY_FAR = 4, 8.5 -- studs from the camera to the pivot: fully faded .. solid
-local BODY_FADE = 0.65
+local BODY_FADE = 0.88
+local BODY_LEFT = 0.5 -- the side away from the shoulder must be in view too. A wall never comes this close to it.
 local SQUEEZE_SIDE = 0.6 -- share of the shoulder shift given up when fully pushed in, so my body stays on screen
 
 -- Two against two: once I am out, the view moves on to the teammate who still fights.
@@ -77,7 +80,7 @@ local started = false
 local saved: Saved? = nil
 local mouseLocked = false
 local weight = 0 -- 0 default view, 1 shoulder view
-local pull = 0 -- studs the walls take off the camera distance
+local pull = 0 -- studs the floor takes off the camera distance
 
 local facedRound: number? = nil
 local facedCharacter: Model? = nil
@@ -108,6 +111,8 @@ local ownBody: Blocker? = nil -- my character while it is faded
 
 local wallParams = RaycastParams.new()
 wallParams.FilterType = Enum.RaycastFilterType.Include
+local floorParams = RaycastParams.new()
+floorParams.FilterType = Enum.RaycastFilterType.Include
 local paramsArena: Instance? = nil
 
 type Shake = { strength: number, startedAt: number, duration: number }
@@ -203,32 +208,53 @@ local function kick(view: CFrame, now: number): (number, number)
 	return roll * scale, move * scale
 end
 
--- How far a small sphere can move before it touches the arena.
-local function castArena(from: Vector3, move: Vector3): number
+local function castWith(params: RaycastParams, from: Vector3, move: Vector3): number
 	local length = move.Magnitude
 	if not paramsArena or length < 1e-3 then
 		return length
 	end
-	local hit = Workspace:Spherecast(from, CAST_RADIUS, move, wallParams)
+	local hit = Workspace:Spherecast(from, CAST_RADIUS, move, params)
 	return if hit then math.max(0, hit.Distance - CAST_SKIN) else length
 end
 
+-- How far a small sphere can move before it touches the arena.
+local function castArena(from: Vector3, move: Vector3): number
+	return castWith(wallParams, from, move)
+end
+
+-- The same behind my back in a fight: only the floor stops it.
+local function castFloor(from: Vector3, move: Vector3): number
+	return castWith(floorParams, from, move)
+end
+
 local function setArena(arena: Instance?)
+	local floor = arena and arena:FindFirstChild("Floor")
 	if arena ~= paramsArena then
 		paramsArena = arena
 		wallParams.FilterDescendantsInstances = if arena then { arena } else {}
+		SeeThrough.setArena(arena)
+	end
+	-- The floor may stream in after the arena itself.
+	if floorParams.FilterDescendantsInstances[1] ~= floor then
+		floorParams.FilterDescendantsInstances = if floor then { floor } else {}
 	end
 end
 
--- Shoulder pivot, wanted distance behind it, and the distance the walls allow.
-function Camera.shoulder(base: CFrame, focus: Vector3, amount: number, cast: Cast): (Vector3, number, number)
+-- Shoulder pivot, wanted distance behind it, and the distance that is free. `castBack` is for the way back.
+function Camera.shoulder(
+	base: CFrame,
+	focus: Vector3,
+	amount: number,
+	cast: Cast,
+	castBack: Cast?
+): (Vector3, number, number)
 	local side = (base.RightVector * SHOULDER_RIGHT + base.UpVector * SHOULDER_UP) * amount
 	local pivot = focus
 	if side.Magnitude > 1e-3 then
 		pivot += side.Unit * cast(focus, side)
 	end
 	local distance = (base.Position - focus).Magnitude
-	return pivot, distance, cast(pivot, -base.LookVector * distance)
+	return pivot, distance, (castBack or cast)(pivot, -base.LookVector * distance)
 end
 
 -- Same orbit, but looking along `face` with the round-start pitch. Nil when `face` is unusable.
@@ -520,12 +546,24 @@ end
 local function apply(camera: Camera, view: CFrame)
 	local roll, move = kick(view, os.clock())
 	if move < 0 then
-		move = -castArena(view.Position, view.LookVector * move) -- not into the wall behind
+		move = -castFloor(view.Position, view.LookVector * move) -- not into the floor
 	end
 	if roll ~= 0 or move ~= 0 then
 		view = view * CFrame.new(0, 0, -move) * CFrame.Angles(0, 0, roll)
 	end
 	camera.CFrame = view
+end
+
+-- Turns the lobby view once, for example on arrival at a pad (Travel). Does nothing in a match.
+function Camera.turnTo(face: Vector3)
+	local camera = Workspace.CurrentCamera
+	if not camera or weight > 0 or camera.CameraType ~= Enum.CameraType.Custom then
+		return
+	end
+	local view = Camera.facing(camera.CFrame, camera.Focus.Position, face)
+	if view then
+		apply(camera, view)
+	end
 end
 
 local function step(dt: number)
@@ -575,6 +613,7 @@ local function step(dt: number)
 	if not camera or camera.CameraType ~= Enum.CameraType.Custom or weight <= 0 then
 		pull = 0
 		fadeOwnBody(0)
+		SeeThrough.update(nil, nil, dt)
 		return
 	end
 
@@ -582,28 +621,34 @@ local function step(dt: number)
 	if result then
 		pull = 0
 		fadeOwnBody(0)
+		SeeThrough.update(nil, nil, dt)
 		apply(camera, result)
 		return
 	end
 
-	local base = camera.CFrame
 	local focus = camera.Focus.Position
+	-- Only the rotation and the zoom come from the default camera. Its own wall check may have pulled it in.
+	local base = camera.CFrame.Rotation + focus
+	local zoom = (camera.CFrame.Position - focus).Magnitude
+	base -= base.LookVector * (zoom + (DISTANCE - zoom) * weight)
 	if active and match and slot then
 		base = faceRound(match, slot, base, focus)
 		local offset = watchOffset(match, slot)
 		base += offset
 		focus += offset
 	end
-	local pivot, distance, allowed = Camera.shoulder(base, focus, weight, castArena)
+	local pivot, distance, allowed = Camera.shoulder(base, focus, weight, castArena, castFloor)
 	pull = math.max(distance - allowed, pull * math.exp(-RECOVER_RATE * dt))
 	local behind = math.max(0, distance - pull)
 	local squeeze = math.clamp((BODY_FAR - behind) / (BODY_FAR - BODY_NEAR), 0, 1) * weight
 	fadeOwnBody(squeeze * BODY_FADE)
 	if squeeze > 0 then
 		pivot -= base.RightVector * ((pivot - focus):Dot(base.RightVector) * SQUEEZE_SIDE * squeeze)
-		behind = castArena(pivot, -base.LookVector * behind)
+		behind = castFloor(pivot, -base.LookVector * behind)
 	end
-	apply(camera, base.Rotation + (pivot - base.LookVector * behind))
+	local eye = pivot - base.LookVector * behind
+	SeeThrough.update(pivot, eye, dt, focus - base.RightVector * BODY_LEFT)
+	apply(camera, base.Rotation + eye)
 end
 
 function Camera.start()

@@ -290,7 +290,7 @@ function Cards.newCard(parent: Instance?, onPick: ((item: any) -> ())?)
 				local cost = detail or item.price
 				price.set(if type(cost) == "number" then Shapes.comma(cost) else tostring(cost or ""))
 			else
-				note.Text = if state == "Equipped" then "낌" elseif state == "Owned" then "가짐" else tostring(detail or "")
+				note.Text = if state == "Equipped" then "끼는 중" elseif state == "Owned" then "가짐" else tostring(detail or "")
 				note.TextColor3 = if state == "Equipped" then COLOR.Win else COLOR.Sub
 			end
 		end,

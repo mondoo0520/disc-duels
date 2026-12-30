@@ -251,4 +251,27 @@ do
 	space:Destroy()
 end
 
+-- The camera looks through what stands between it and me, on the real arenas
+do
+	local SeeThrough = (require :: any)(
+		game.StarterPlayer.StarterPlayerScripts.Client.Controllers.Camera.SeeThrough:Clone()
+	)
+	local function wallOf(part: BasePart, out: Vector3?)
+		return { cframe = part.CFrame, half = part.Size / 2, out = out, value = 0 }
+	end
+	local pillars = ServerStorage.Arenas.Pillars
+	local south = wallOf(pillars.Walls.OuterSouth, -Vector3.zAxis)
+	local back = Vector3.new(0, 4, -38)
+	check("my back to a wall", SeeThrough.blocks(south, back, back + Vector3.new(0, 2, -11)))
+	check("the wall I face stays", not SeeThrough.blocks(south, back, back + Vector3.new(0, 2, 11)))
+	check("the wall beside me stays", not SeeThrough.blocks(south, Vector3.new(0, 4, -39.4), Vector3.new(11, 6, -39.4)))
+	local pillar = wallOf(pillars.Walls.PillarCenter)
+	check("a pillar behind me", SeeThrough.blocks(pillar, Vector3.new(0, 4, 5), Vector3.new(0, 6, -6)))
+	check("a pillar beside the view", not SeeThrough.blocks(pillar, Vector3.new(6, 4, 5), Vector3.new(6, 6, -6)))
+	check("what stands behind an outer wall goes with it", SeeThrough.owns(south, Vector3.new(20, 10, -50)))
+	check("what hangs on a wall goes with it", SeeThrough.owns(south, Vector3.new(0, 3, -40)))
+	check("the crown goes with its pillar", SeeThrough.owns(pillar, Vector3.new(0, 14, 0)))
+	check("the middle of the arena stays", not SeeThrough.owns(south, Vector3.new(0, 3, 0)))
+end
+
 return result

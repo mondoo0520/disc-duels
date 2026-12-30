@@ -1,6 +1,6 @@
 --!strict
 -- Settings window: applies and sends the settings, shows the controls of the device in use, invites friends.
--- Opened only by the lobby button. Closes by itself when a match begins or the shop opens.
+-- Opened only by the lobby menu. Closes by itself when a match begins or another lobby window opens.
 
 local GuiService = game:GetService("GuiService")
 local HttpService = game:GetService("HttpService")
@@ -16,7 +16,8 @@ local Audio = require(Controllers:WaitForChild("Audio")) :: any
 local Camera = require(Controllers:WaitForChild("Camera")) :: any
 local UiKeys = require(Controllers:WaitForChild("UiKeys")) :: any
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
-local Shop = require(script.Parent:WaitForChild("Shop")) :: any
+local Windows = require(script.Parent:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
+local Tutorial = Windows.load(script.Parent, "Tutorial")
 local View = require(script:WaitForChild("View")) :: any
 
 local POLL = 0.1
@@ -229,7 +230,7 @@ function Settings.open()
 	if opened or not refs or Arena.current() then
 		return
 	end
-	Shop.close()
+	Windows.opening("Settings")
 	opened = true
 	refs.window.setOpen(true)
 	draw()
@@ -240,7 +241,7 @@ function Settings.open()
 	task.spawn(checkInvite)
 	task.spawn(function()
 		while opened do
-			if Arena.current() or Shop.isOpen() then -- the kiosk can open the shop over this window
+			if Arena.current() then
 				Settings.close()
 			end
 			task.wait(POLL)
@@ -259,7 +260,13 @@ function Settings.start()
 	refs = View.build(player:WaitForChild("PlayerGui"), onPick)
 	refs.window.onClose(Settings.close)
 	UiKeys.onPressed({ Enum.KeyCode.ButtonB }, Settings.isOpen, Settings.close)
+	Windows.add("Settings", Settings.isOpen, Settings.close)
 	refs.invite.onPress(invite)
+	refs.tutorial.button.Visible = Tutorial ~= nil
+	refs.tutorial.onPress(function()
+		Settings.close()
+		Tutorial.request()
+	end)
 	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(drawControls)
 	player:GetAttributeChangedSignal("DataReady"):Connect(function()
 		flush()

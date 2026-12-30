@@ -2,7 +2,8 @@
 -- Lobby boards. "Today's shop" shows three cosmetics of the day; the leaderboard shows wins and best streaks
 -- from the attributes of ReplicatedStorage.Leaderboards (contract 15.6).
 -- Nothing on a board can be pressed: buying happens at the kiosk, opened by the player.
--- Sizes are canvas pixels (100 per stud), not kit units: a SurfaceGui has no global scale.
+-- Sizes are canvas pixels (the canvas is as wide as the *_WIDE constants say), not kit units: a SurfaceGui has no
+-- global scale.
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -18,13 +19,14 @@ local COLOR = Kit.COLOR
 local DAY = 86400
 local REFRESH = 5
 local MAX_DISTANCE = 200
-local PIXELS_PER_STUD = 100
+local DAILY_WIDE = 1760
+local RANKING_WIDE = 1620
 local GAP = 34
 local BAND = 16
-local RANKS = 10
+local RANKS = 5 -- the board is read from the pads, 30 studs away: few rows, large letters
 local FOLDER_WAIT = 30
-local LISTS = { { key = "Wins", title = "승리" }, { key = "BestStreak", title = "최고 연승" } }
-local EMPTY = "아직 기록이 없어요"
+local LISTS = { { key = "Wins", title = "승리 수" }, { key = "BestStreak", title = "최고 연승" } }
+local EMPTY = "아직 없음" -- a free place, so an empty board still reads as a ranking
 -- One slot per kind, so the most visible one (the KO effect) is always on the board.
 local KINDS = { "Disc", "KO", "Trail" }
 local KIND_NAME: { [string]: string } = { Disc = "원반 스킨", KO = "KO 이펙트", Trail = "궤적" }
@@ -55,14 +57,14 @@ function Boards.untilRefresh(now: number): string
 		else string.format("%d분 뒤 새로 고침", minutes)
 end
 
-local function newBoard(parent: Instance, name: string, screen: BasePart): (SurfaceGui, Frame)
+local function newBoard(parent: Instance, name: string, screen: BasePart, wide: number): (SurfaceGui, Frame)
 	local gui = Instance.new("SurfaceGui")
 	gui.Name = name
 	gui.ResetOnSpawn = false
 	gui.Active = false
 	gui.Face = Enum.NormalId.Front
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	gui.PixelsPerStud = PIXELS_PER_STUD
+	gui.PixelsPerStud = wide / screen.Size.X
 	gui.LightInfluence = 0
 	gui.MaxDistance = MAX_DISTANCE
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -129,7 +131,7 @@ local function newSlot(parent: Instance, index: number, kind: string)
 end
 
 function Boards.buildDaily(parent: Instance, screen: BasePart)
-	local gui, content = newBoard(parent, "DailyShopBoard", screen)
+	local gui, content = newBoard(parent, "DailyShopBoard", screen, DAILY_WIDE)
 	text(content, "Title", 83, Enum.TextXAlignment.Left, { Size = UDim2.new(0.5, 0, 0, 104) }).Text = "오늘의 상점"
 	local clock = text(content, "Clock", 44, Enum.TextXAlignment.Right, {
 		Position = UDim2.fromScale(0.45, 0),
@@ -184,72 +186,62 @@ function Boards.readRanks(raw: any): { Rank }
 	return out
 end
 
--- One of the two columns: a heading and up to ten rows.
+-- One of the two columns: a heading and up to five rows.
 local function newRanking(parent: Instance, index: number, title: string): (ranks: { Rank }) -> ()
 	local column = Kit.group(parent, "Column" .. index, {
 		Position = UDim2.new((index - 1) / 2, (index - 1) * GAP / 2, 0, 0),
 		Size = UDim2.new(0.5, -GAP / 2, 1, 0),
 	})
-	text(column, "Heading", 38, Enum.TextXAlignment.Left, {
-		Size = UDim2.new(1, 0, 0, 52),
+	text(column, "Heading", 84, Enum.TextXAlignment.Left, {
+		Size = UDim2.new(1, 0, 0, 110),
 		TextColor3 = COLOR.Sub,
 	}).Text = title
 	local body = Kit.group(column, "Rows", {
-		Position = UDim2.fromOffset(0, 60),
-		Size = UDim2.new(1, 0, 1, -60),
+		Position = UDim2.fromOffset(0, 122),
+		Size = UDim2.new(1, 0, 1, -122),
 	})
-	local empty = text(body, "Empty", 34, Enum.TextXAlignment.Left, {
-		Size = UDim2.fromScale(1, 1 / RANKS),
-		TextColor3 = COLOR.OffText,
-	})
-	empty.Text = EMPTY
 	local rows = {}
 	for i = 1, RANKS do
 		local row = Kit.make("Frame", body, {
 			Name = "Row" .. i,
-			Visible = false,
 			Position = UDim2.fromScale(0, (i - 1) / RANKS),
-			Size = UDim2.new(1, 0, 1 / RANKS, -8),
+			Size = UDim2.new(1, 0, 1 / RANKS, -14),
 			BackgroundColor3 = COLOR.Card,
 		})
 		Kit.round(row, 14)
-		Kit.label(row, "Rank", 30, {
-			Size = UDim2.new(0, 64, 1, 0),
-			TextColor3 = if i == 1 then COLOR.Text else COLOR.Sub,
+		Kit.label(row, "Rank", 76, {
+			Size = UDim2.new(0, 96, 1, 0),
+			TextColor3 = if i == 1 then COLOR.Coin else COLOR.Text,
 		}).Text = tostring(i)
 		rows[i] = {
-			frame = row,
-			name = text(row, "Name", 32, Enum.TextXAlignment.Left, {
-				Position = UDim2.fromOffset(72, 0),
-				Size = UDim2.new(1, -72 - 126, 1, 0),
+			name = text(row, "Name", 70, Enum.TextXAlignment.Left, {
+				Position = UDim2.fromOffset(104, 0),
+				Size = UDim2.new(1, -104 - 180, 1, 0),
 				TextTruncate = Enum.TextTruncate.AtEnd,
 			}),
-			value = text(row, "Value", 32, Enum.TextXAlignment.Right, {
-				Position = UDim2.new(1, -120, 0, 0),
-				Size = UDim2.new(0, 100, 1, 0),
+			value = text(row, "Value", 76, Enum.TextXAlignment.Right, {
+				Position = UDim2.new(1, -176, 0, 0),
+				Size = UDim2.new(0, 152, 1, 0),
 			}),
 		}
 	end
 	return function(ranks: { Rank })
-		empty.Visible = #ranks == 0
 		for i, view in rows do
 			local rank = ranks[i]
-			view.frame.Visible = rank ~= nil
-			if rank then
-				view.name.Text = rank.name
-				view.value.Text = Kit.comma(rank.value)
-			end
+			view.name.Text = if rank then rank.name else EMPTY
+			view.name.TextColor3 = if rank then COLOR.Text else COLOR.Sub
+			view.value.Text = if rank then Kit.comma(rank.value) else ""
 		end
 	end
 end
 
 -- `draw` takes an attribute name of the Leaderboards folder and its raw value.
 function Boards.buildLeaderboard(parent: Instance, screen: BasePart)
-	local gui, content = newBoard(parent, "LeaderboardBoard", screen)
-	text(content, "Title", 83, Enum.TextXAlignment.Left, { Size = UDim2.new(1, 0, 0, 104) }).Text = "리더보드"
+	local gui, content = newBoard(parent, "LeaderboardBoard", screen, RANKING_WIDE)
+	text(content, "Title", 120, Enum.TextXAlignment.Center, { Size = UDim2.new(1, 0, 0, 150) }).Text = "리더보드"
 	local columns = Kit.group(content, "Columns", {
-		Position = UDim2.fromOffset(0, 116),
-		Size = UDim2.new(1, 0, 1, -116),
+		Position = UDim2.fromOffset(0, 170),
+		Size = UDim2.new(1, 0, 1, -170),
 	})
 	local fill: { [string]: (ranks: { Rank }) -> () } = {}
 	for i, list in LISTS do

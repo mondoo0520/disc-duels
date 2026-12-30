@@ -18,7 +18,7 @@ export type Product = {
 
 local ITEMS: { Product } = {
 	{ key = "DoubleCoins", kind = "Pass", id = 2135228654, price = 149, name = "코인 2배", note = "매치에서 받는 코인이 두 배" },
-	{ key = "Vip", kind = "Pass", id = 2134867926, price = 199, name = "VIP", note = "칭호, 전용 궤적, 일일 과제 보상 +50%" },
+	{ key = "Vip", kind = "Pass", id = 2134867926, price = 199, name = "VIP", note = "칭호, 전용 궤적, 미션 보상 +50%" },
 	{ key = "LimitedBundle", kind = "Pass", id = 2134696167, price = 249, name = "한정 꾸미기 묶음", note = "원반, 궤적, KO 이펙트 한 벌" },
 	{ key = "CoinsSmall", kind = "Product", id = 3755671011, price = 49, name = "코인 500", note = "고급 꾸미기 하나 값", coins = 500 },
 	{ key = "CoinsMedium", kind = "Product", id = 3755671023, price = 129, name = "코인 1,500", note = "희귀 하나에 고급 하나 값", coins = 1500 },

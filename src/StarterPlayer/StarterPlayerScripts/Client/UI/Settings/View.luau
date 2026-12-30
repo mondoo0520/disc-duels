@@ -112,6 +112,8 @@ function View.build(parent: Instance, onPick: (key: string, value: number) -> ()
 	local invite = Kit.newButton(window.right, "Invite", "친구 초대", "Second")
 	invite.button.LayoutOrder = 1
 	invite.button.Visible = false
+	local tutorial = Kit.newButton(window.right, "Tutorial", "튜토리얼", "Second")
+	tutorial.button.LayoutOrder = 2
 
 	local body = window.body
 	local padding = Kit.pad(body, 24, 24)
@@ -152,6 +154,7 @@ function View.build(parent: Instance, onPick: (key: string, value: number) -> ()
 		padding.PaddingTop, padding.PaddingBottom = UDim.new(0, if phone then 4 else 8), edge
 		list.Padding = UDim.new(0, if phone then 8 else 14)
 		invite.button.Size = UDim2.fromOffset(170, Kit.touch(56))
+		tutorial.button.Size = UDim2.fromOffset(150, Kit.touch(56))
 	end)
 
 	back.Parent = parent
@@ -161,6 +164,7 @@ function View.build(parent: Instance, onPick: (key: string, value: number) -> ()
 		back = back,
 		window = window,
 		invite = invite,
+		tutorial = tutorial,
 		render = function(values: { [string]: number }, note: string)
 			for key, row in rows do
 				row.pick(values[key])

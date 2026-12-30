@@ -112,7 +112,7 @@ function Model.action(item: any, view: View, locked: boolean): Action
 	local result: Action = { text = "", style = "Off", act = nil, coin = false, note = "", short = false }
 	local open = view.ready and not locked
 	if view.equip[item.kind] == item.id then
-		result.text = "낌"
+		result.text = "끼는 중"
 		result.note = "지금 끼고 있어요"
 	elseif Model.owns(item, view) then
 		result.text = "끼기"

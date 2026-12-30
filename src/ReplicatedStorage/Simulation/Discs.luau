@@ -23,11 +23,12 @@ type FlightContext = {
 	match: Folder?,
 	attackSlot: number,
 	hitRoot: BasePart?,
+	hitSlot: number,
 	parrySlot: number, -- slot that parried, 0 for a plain hit
 }
 
 -- Scratch values for a single call into DiscMath. Never read across steps.
-local flight: FlightContext = { params = nil, match = nil, attackSlot = 0, hitRoot = nil, parrySlot = 0 }
+local flight: FlightContext = { params = nil, match = nil, attackSlot = 0, hitRoot = nil, hitSlot = 0, parrySlot = 0 }
 
 local wallParams: { [Instance]: RaycastParams } = setmetatable({}, { __mode = "k" }) :: any
 
@@ -94,8 +95,15 @@ local function castWalls(
 	return hit.Distance, hit.Normal
 end
 
+-- A person whose parry is ready gets Config.ParryGrace after the touch: a press just too late still counts.
+local function isForgiven(match: Folder, id: number, root: BasePart, now: number): boolean
+	return not MatchState.isBot(id)
+		and MatchState.canAct(match, root)
+		and Rules.isReady(now, root:GetAttribute("ParryReadyAt") or 0)
+end
+
 -- First enemy who parries or is touched on this piece of the path. An open parry window beats a hit.
--- Parries are predicted for the local character; only the server decides hits.
+-- Parries and the grace after a touch are predicted for the local character; only the server decides hits.
 local function visitTargets(ctx: FlightContext, from: Vector3, to: Vector3): number?
 	local match = ctx.match
 	if match == nil then
@@ -118,7 +126,7 @@ local function visitTargets(ctx: FlightContext, from: Vector3, to: Vector3): num
 			continue
 		end
 		local parries = Rules.isParryOpen(now, root:GetAttribute("ParryUntil") or 0)
-		if not parries and not isServer then
+		if not parries and not isServer and not isForgiven(match, id, root, now) then
 			continue
 		end
 		local radius = if parries then Config.ParryRadius else Config.HitRadius
@@ -126,6 +134,7 @@ local function visitTargets(ctx: FlightContext, from: Vector3, to: Vector3): num
 		if t and (best == nil or t < best) then
 			best = t
 			ctx.hitRoot = root
+			ctx.hitSlot = slot
 			ctx.parrySlot = if parries then slot else 0
 		end
 	end
@@ -149,15 +158,18 @@ function Discs.hold(disc: Instance)
 	disc:SetAttribute("AttackSlot", disc:GetAttribute("OwnerSlot") or 0)
 	disc:SetAttribute("Speed", 0)
 	disc:SetAttribute("Bounces", 0)
+	disc:SetAttribute("StrikeAt", 0)
+	disc:SetAttribute("Parried", false) -- somebody has sent this throw back
 end
 
 -- Server only. KOSeq grows by one per KO, in the same step as the record of who did it.
-local function knockOut(root: BasePart, bySlot: number, bounces: number)
+local function knockOut(root: BasePart, bySlot: number, bounces: number, parried: boolean)
 	bump(root, "KOSeq", 1)
 	root:SetAttribute("KO", true)
 	root:SetAttribute("KOAt", time())
 	root:SetAttribute("KOBySlot", bySlot)
 	root:SetAttribute("KOBounces", bounces)
+	root:SetAttribute("KOParried", parried)
 end
 
 -- Throws the disc of `slot` if the rules allow it now. Shared by players, bots and debug hooks.
@@ -265,7 +277,7 @@ function Discs.applyForced(
 		Movement.tryDash(match, humanoid, root, intent.forceDashDir)
 	end
 	if intent.forceKO and MatchState.canAct(match, root) then
-		knockOut(root, 0, 0)
+		knockOut(root, 0, 0, false)
 	end
 end
 
@@ -306,6 +318,8 @@ local function parryDisc(match: Folder, disc: BasePart, params: RaycastParams, s
 	disc:SetAttribute("Dir", dir)
 	disc:SetAttribute("Speed", Rules.parriedSpeed(disc:GetAttribute("Speed") or 0))
 	disc:SetAttribute("Bounces", 0)
+	disc:SetAttribute("StrikeAt", 0)
+	disc:SetAttribute("Parried", true)
 	bump(disc, "ParrySeq", 1)
 	root:SetAttribute("ParryUntil", 0)
 	root:SetAttribute("ParryReadyAt", time())
@@ -314,6 +328,34 @@ end
 local function startReturn(disc: BasePart)
 	disc:SetAttribute("State", "Returning")
 	disc:SetAttribute("Speed", Config.ReturnSpeed)
+	disc:SetAttribute("StrikeAt", 0)
+end
+
+local function landHit(disc: BasePart, root: BasePart)
+	knockOut(
+		root,
+		disc:GetAttribute("AttackSlot") or 0,
+		disc:GetAttribute("Bounces") or 0,
+		disc:GetAttribute("Parried") == true
+	)
+	bump(disc, "HitSeq", 1)
+	startReturn(disc)
+end
+
+-- The disc rests on the person it touched until StrikeAt. A parry in that time sends it back, else it lands.
+local function stepStrike(match: Folder, disc: BasePart, params: RaycastParams, strikeAt: number)
+	local slot = disc:GetAttribute("StrikeSlot") or 0
+	local root = if slot > 0 then MatchState.getRoot(MatchState.idOf(match, slot)) else nil
+	if root == nil or root:GetAttribute("KO") == true or not MatchState.isLive(match) then
+		startReturn(disc)
+		return
+	end
+	local now = time()
+	if Rules.isParryOpen(now, root:GetAttribute("ParryUntil") or 0) then
+		parryDisc(match, disc, params, slot, root)
+	elseif Rules.isDue(now, strikeAt) and RunService:IsServer() then
+		landHit(disc, root)
+	end
 end
 
 local function simulateFlying(match: Folder, disc: BasePart, deltaTime: number)
@@ -322,11 +364,17 @@ local function simulateFlying(match: Folder, disc: BasePart, deltaTime: number)
 	if params == nil or typeof(dir) ~= "Vector3" then
 		return
 	end
+	local strikeAt = disc:GetAttribute("StrikeAt") or 0
+	if strikeAt > 0 then
+		stepStrike(match, disc, params, strikeAt)
+		return
+	end
 	local bounces = disc:GetAttribute("Bounces") or 0
 	flight.params = params
 	flight.match = if MatchState.isLive(match) then match else nil -- no hits after the round ended
 	flight.attackSlot = disc:GetAttribute("AttackSlot") or 0
 	flight.hitRoot = nil
+	flight.hitSlot = 0
 	flight.parrySlot = 0
 	local position, newDir, newBounces, outcome = DiscMath.advance(
 		flight,
@@ -351,9 +399,13 @@ local function simulateFlying(match: Folder, disc: BasePart, deltaTime: number)
 	if outcome == "Hit" and hitRoot and flight.parrySlot > 0 then
 		parryDisc(match, disc, params, flight.parrySlot, hitRoot)
 	elseif outcome == "Hit" and hitRoot then
-		knockOut(hitRoot, flight.attackSlot, newBounces)
-		bump(disc, "HitSeq", 1)
-		startReturn(disc)
+		local now = time()
+		if isForgiven(match, MatchState.idOf(match, flight.hitSlot), hitRoot, now) then
+			disc:SetAttribute("StrikeSlot", flight.hitSlot)
+			disc:SetAttribute("StrikeAt", now + Config.ParryGrace)
+		else
+			landHit(disc, hitRoot)
+		end
 	elseif outcome == "Returning" then
 		startReturn(disc)
 	else
@@ -388,7 +440,8 @@ end
 
 -- The attack of someone who is out counts no more: the disc goes back to its owner.
 local function recallIfAttackerOut(match: Folder, disc: BasePart)
-	if disc:GetAttribute("State") ~= "Flying" then
+	-- A disc that already touched its target (StrikeAt) still lands, so two people can knock each other out.
+	if disc:GetAttribute("State") ~= "Flying" or (disc:GetAttribute("StrikeAt") or 0) > 0 then
 		return
 	end
 	local attackSlot = disc:GetAttribute("AttackSlot") or 0

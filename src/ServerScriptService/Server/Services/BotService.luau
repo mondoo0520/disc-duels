@@ -285,6 +285,7 @@ local function stepBrain(brain: Brain)
 	local s, intent = brain.snapshot, brain.intent
 	s.now = now
 	s.myPos = root.Position
+	s.sudden = MatchState.isSudden(brain.folder)
 	if brain.trainer then
 		stepTrainer(brain, now)
 		return

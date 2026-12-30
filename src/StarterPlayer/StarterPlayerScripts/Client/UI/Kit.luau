@@ -24,7 +24,7 @@
 --   Kit.newMeter(parent, name, height) -> { frame, set(ratio) }
 --   Kit.newCoins(parent, textSize) -> { frame, label, set(text) }   coins always come with the coin icon
 --   Kit.newRarity(parent, textSize) -> { frame, set(rarity) }       dot and name of a rarity
---   Kit.newToast(screen) -> { show(text) }                          two seconds, never during a fight
+--   Kit.newToast(screen) -> { show(text, seconds?), hide() }                two seconds, never during a fight
 --   Kit.newFace(parent, size) -> { frame, set(userId, color), setOut(out) }
 --   Kit.newDiscView(parent) -> { frame, set(look, rimColor?), turn(radians) }   the real disc skin, from above
 --   Kit.newKoPicture(parent) -> { frame, set(look) }, Kit.newTrailPicture(parent) -> { frame, set(look) }
@@ -264,6 +264,12 @@ function Kit.newButton(parent: Instance?, name: string, text: string, style: str
 	return {
 		button = button,
 		set = set,
+		-- After the button was hidden under the pointer: it never hears the pointer leave and would stay lit.
+		refresh = function()
+			button.Interactable = false
+			button.Interactable = current ~= "Off"
+			paint()
+		end,
 		onPress = function(fn)
 			return button.Activated:Connect(function()
 				if current ~= "Off" then
@@ -422,17 +428,21 @@ function Kit.newToast(screen: Instance)
 	local shown = 0
 	return {
 		frame = frame,
-		show = function(text: string)
+		show = function(text: string, seconds: number?)
 			shown += 1
 			local mine = shown
 			label.Text = text
 			frame.Visible = true
 			Kit.popIn(frame)
-			task.delay(TOAST_TIME, function()
+			task.delay(seconds or TOAST_TIME, function()
 				if shown == mine then
 					frame.Visible = false
 				end
 			end)
+		end,
+		hide = function()
+			shown += 1
+			frame.Visible = false
 		end,
 	}
 end

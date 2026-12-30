@@ -22,9 +22,11 @@ local Config = {
 	HitRadius = 2.7, -- horizontal distance from disc center to root that counts as a hit
 
 	-- Parry (M2)
-	ParryWindow = 0.3,
-	ParryPenalty = 1.5, -- lockout after a parry attempt
-	ParryRadius = 6,
+	-- Wide on purpose (contract 18.1): with ParryGrace a press counts from 0.47 s before the touch to 0.15 s after it.
+	ParryWindow = 0.42,
+	ParryPenalty = 1.2, -- lockout after a parry attempt
+	ParryRadius = 7.5,
+	ParryGrace = 0.15, -- the disc rests on a person this long before it knocks them out
 	ParrySpeedMul = 1.15,
 
 	-- Dash (M2)
@@ -39,7 +41,7 @@ local Config = {
 
 	-- Movement
 	ArenaWalkSpeed = 18,
-	LobbyWalkSpeed = 16,
+	LobbyWalkSpeed = 32, -- the lobby is large
 
 	-- Match flow
 	IntroPause = 2, -- first round only: screen transition 1 + arena name 1, then the countdown
@@ -49,7 +51,7 @@ local Config = {
 	LoadTimeout = 5,
 	LoadTimeoutExtra = 5,
 	CloseTimeout = 3,
-	MaxMatches = 10,
+	MaxMatches = 20, -- as many as people on a server: everybody may be in a practice or bot match
 
 	-- Duel pads and the result stage (M3)
 	PadStartDelay = 3, -- both sides stay full for this long, then the match starts

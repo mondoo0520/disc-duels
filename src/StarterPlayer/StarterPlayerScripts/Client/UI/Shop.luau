@@ -1,6 +1,6 @@
 --!strict
 -- Shop window: opens and closes it, reads the player's attributes, and talks to ShopService.
--- Opened only by the player: the lobby button or the kiosk. Closes by itself when a match begins.
+-- Opened only by the player: the lobby menu, a mission or the kiosk. Closes by itself when a match begins.
 -- What is on screen comes from attributes; answers of the server only unlock the button and show a toast.
 
 local GuiService = game:GetService("GuiService")
@@ -15,6 +15,7 @@ local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForCh
 local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
 local Model = require(script:WaitForChild("Model")) :: any
 local View = require(script:WaitForChild("View")) :: any
+local Windows = require(script.Parent:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
 
 local POLL = 0.1
 local PROMPT_DISTANCE = 8 -- a duel pad starts 7.5 studs from the kiosk; its people should not get the prompt
@@ -267,6 +268,7 @@ function Shop.open()
 	if opened or not refs or Arena.current() then
 		return
 	end
+	Windows.opening("Shop")
 	local player = Players.LocalPlayer
 	view = Model.read(player)
 	tab, chosen = Model.start(view)
@@ -335,6 +337,7 @@ function Shop.start()
 	refs = Shop.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	refs.window.onClose(Shop.close)
 	UiKeys.onPressed({ Enum.KeyCode.ButtonB }, Shop.isOpen, Shop.close)
+	Windows.add("Shop", Shop.isOpen, Shop.close)
 	local remotes = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes")
 	request = remotes:WaitForChild("ShopRequest") :: RemoteEvent
 	;(remotes:WaitForChild("ShopResult") :: RemoteEvent).OnClientEvent:Connect(onResult)

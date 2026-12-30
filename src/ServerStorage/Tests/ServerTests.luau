@@ -203,7 +203,10 @@ do
 	local can = MatchRules.canRequest
 	check("rematch only in the result stage", can("Rematch", "1v1", "Result") and not can("Rematch", "1v1", "Round"))
 	check("to lobby only in the result stage", can("ToLobby", "2v2", "Result") and not can("ToLobby", "2v2", "RoundEnd"))
-	check("leave only in practice", can("Leave", "Practice", "Round") and not can("Leave", "1v1", "Round"))
+	check("leave practice any time", can("Leave", "Practice", "Round") and can("Leave", "Practice", "Loading"))
+	check("nobody walks out on people", not can("Leave", "1v1", "Round") and not can("Leave", "2v2", "Round", false))
+	check("leave a match with only bots", can("Leave", "1v1", "Round", true) and can("Leave", "2v2", "RoundEnd", true))
+	check("not before or after the fight", not can("Leave", "1v1", "Loading", true) and not can("Leave", "1v1", "Result", true))
 	check("no leaving twice", not can("Leave", "Practice", "Closing"))
 	check("garbage", not can(nil, "1v1", "Result") and not can({}, "1v1", "Result") and not can("x", "1v1", "Result"))
 
@@ -307,6 +310,12 @@ local function newWorld(): World
 		ArenaReady = { OnServerEvent = signal() },
 		MatchRequest = { OnServerEvent = signal() },
 		PadRequest = { OnServerEvent = signal() },
+		TravelRequest = {
+			OnServerEvent = signal(),
+			FireClient = function(_, player: any, position: Vector3, face: Vector3)
+				world.travelled = { player = player, position = position, face = face }
+			end,
+		},
 		MatchResult = {
 			FireClient = function(_, player: any, payload: any)
 				table.insert(world.sent, { player = player, payload = payload })
@@ -446,6 +455,8 @@ local function newWorld(): World
 	stubs.MatchService = load("MatchService", stubs, globals())
 	world.pads = load("DuelPadService", stubs, globals())
 	world.service = stubs.MatchService
+	stubs.DuelPadService = world.pads
+	world.travel = load("TravelService", stubs, globals())
 	stubs.BotService.start()
 	stubs.MatchService.start()
 
@@ -544,6 +555,38 @@ local function newWorld(): World
 	return world
 end
 
+-- Walking out of a match against bots ---------------------------------------------
+
+do
+	local world = newWorld()
+	local me = world.join(11)
+	local ended: { any } = {}
+	world.service.onMatchEnded(function(event: any)
+		table.insert(ended, event)
+	end)
+	world.service.startBotMatch(me, 1, false)
+	world.step(0.1)
+	world.request(me, "Leave")
+	check("give up: not while loading", world.phase("M1") == "Loading")
+	world.ready("M1")
+	world.step(Config.IntroPause + Config.Countdown + 0.1)
+	world.request(me, "Leave")
+	check("give up: closes", world.phase("M1") == "Closing", world.phase("M1"))
+	local event = ended[1]
+	check("give up: one result", #ended == 1)
+	check("give up: a loss, not a cancelled match", event and event.winner == 2 and event.forfeit and not event.cancelled)
+	check("give up: no pay, as for leaving the game", event and event.participants[1].gone and not event.participants[2].gone)
+	world.request(me, "Leave")
+	world.step(0.1)
+	check("give up: back in the lobby", world.isEmpty() and not world.service.isInMatch(me) and #ended == 1)
+
+	world.service.startBotMatch(me, 1, false)
+	local name = world.root.Matches:GetChildren()[1].Name
+	world.ready(name)
+	world.play(name, { 2 }, 1)
+	check("give up: too late after the last point", world.phase(name) == "Result" and #ended == 2 and ended[2].winner == 1)
+end
+
 -- 1v1 against a bot: result, rematch, lobby ---------------------------------------
 
 do
@@ -585,7 +628,6 @@ do
 	check("intro and countdown", math.abs(lead - Config.IntroPause - Config.Countdown) < 0.01, lead)
 	check("clock value", math.abs(folder:GetAttribute("LiveAtClock") - folder:GetAttribute("LiveAt") - 5000) < 0.01)
 	world.request(me, "ToLobby")
-	world.request(me, "Leave")
 	world.step(0.1)
 	check("result requests are refused while fighting", world.phase("M1") == "Round")
 
@@ -888,6 +930,109 @@ do
 	tick(0.2)
 	tick(Config.PadStartDelay)
 	check("practice pad", world.folder("P1") ~= nil and world.folder("P1"):GetAttribute("Mode") == "Practice")
+end
+
+-- Travel to a pad ----------------------------------------------------------------
+
+do
+	local world = newWorld()
+	local pads = world.root.Lobby.Pads
+	local function tick(seconds: number)
+		world.now += seconds
+		world.wake()
+	end
+	local function go(player: any, target: any)
+		world.travelled = nil
+		world.now += 1
+		world.remotes.TravelRequest.OnServerEvent.fire(player, target)
+		tick(0.2)
+	end
+	local function mode(name: string): any
+		return pads[name]:GetAttribute("PadMode")
+	end
+	world.pads.start()
+	world.travel.start()
+	tick(0.2)
+	local a, b, c = world.join(1), world.join(2), world.join(3)
+
+	go(a, "Duel1v1")
+	local waiting: any = nil
+	for _, pad in pads:GetChildren() do
+		if pad:GetAttribute("State") == "Waiting" then
+			waiting = pad
+		end
+	end
+	check("travel puts me on a 1v1 pad", waiting ~= nil and mode(waiting.Name) == "1v1" and waiting:GetAttribute("CountA") == 1)
+	check("the client hears where", world.travelled ~= nil and world.travelled.player == a)
+	check("facing the other plate", world.travelled.face:Dot((waiting.SideB.Position - waiting.SideA.Position).Unit) > 0.99)
+	go(b, "Duel1v1")
+	check("the second one meets the first", waiting:GetAttribute("State") == "Starting" and waiting:GetAttribute("CountB") == 1)
+	go(c, "Duel1v1")
+	check("a starting pad is left alone", world.travelled ~= nil and waiting:GetAttribute("CountA") == 1 and waiting:GetAttribute("CountB") == 1)
+	tick(Config.PadStartDelay)
+	check("the two get a match", world.service.isInMatch(a) and world.service.isInMatch(b) and not world.service.isInMatch(c))
+	go(a, "Practice")
+	check("no travel in a match", world.travelled == nil)
+
+	go(c, "BotHard")
+	check("the hard bot pad", pads.Bot2:GetAttribute("State") == "Starting" and pads.Bot1:GetAttribute("State") == "Idle")
+	world.now += 0.6
+	world.remotes.PadRequest.OnServerEvent.fire(c, "Bot2", "Leave")
+	tick(0.2)
+	go(c, "BotHard")
+	check("travel forgets an earlier Leave", pads.Bot2:GetAttribute("State") == "Starting")
+	go(c, "BotEasy")
+	check("the easy bot pad", pads.Bot1:GetAttribute("State") == "Starting" and pads.Bot2:GetAttribute("State") == "Idle")
+	go(c, "Duel2v2")
+	check("a 2v2 pad", pads.Team1:GetAttribute("State") == "Waiting" or pads.Team2:GetAttribute("State") == "Waiting")
+
+	for _, bad in { "Nope", 5, {}, "" } :: { any } do
+		go(c, bad)
+		check(`target {tostring(bad)} is refused`, world.travelled == nil)
+	end
+	go(c, nil)
+	check("no target is refused", world.travelled == nil)
+	world.now += 1
+	world.remotes.TravelRequest.OnServerEvent.fire(c, "Practice")
+	world.travelled = nil
+	world.remotes.TravelRequest.OnServerEvent.fire(c, "Duel2v2")
+	check("one request per second", world.travelled == nil)
+	c.Character.Humanoid.Health = 0
+	go(c, "Practice")
+	check("no travel without a living character", world.travelled == nil)
+
+	-- Pads taken: in front of one, not on it
+	local T = world.travel
+	local only = { pads.Practice }
+	pads.Practice:SetAttribute("State", "Busy")
+	local pad, side, free = T.pick(only, "Practice")
+	check("a taken pad is still a place to go", pad == pads.Practice and free == false)
+	local spot = T.spot(pad, side, free, 0)
+	local plate = pads.Practice.SideA
+	check("in front of the plate", (spot - plate.Position).Magnitude > plate.Size.Z / 2 + 4)
+	check("no such pad", T.pick({}, "Practice") == nil)
+end
+
+-- A disc that rests on a person (parry grace) holds the end of the round ------------
+
+do
+	local world = newWorld()
+	local a, b = world.join(1), world.join(2)
+	world.service.startMatch({ mode = "1v1", people = { { player = a, team = 1 }, { player = b, team = 2 } } })
+	world.ready("M1")
+	world.step(Config.IntroPause + Config.Countdown + 0.1)
+	world.step(0.1)
+	local folder = world.folder("M1")
+	check("round is live", folder:GetAttribute("Phase") == "Round")
+	local disc = folder.Discs:GetChildren()[1]
+	disc:SetAttribute("StrikeAt", world.now + 0.05)
+	world.ko("M1", 1, 2)
+	world.step(0.02)
+	check("the round waits for a resting disc", folder:GetAttribute("Phase") == "Round")
+	world.ko("M1", 2, 1)
+	disc:SetAttribute("StrikeAt", 0)
+	world.step(0.02)
+	check("both out: a draw", folder:GetAttribute("Phase") == "RoundEnd" and folder:GetAttribute("Score1") == 0 and folder:GetAttribute("Score2") == 0)
 end
 
 return result

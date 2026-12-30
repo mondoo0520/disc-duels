@@ -218,6 +218,65 @@ function DRAW.Close(icon)
 	blob(icon, 0.5, 0.5, 0.95, 0.14, -45)
 end
 
+function DRAW.Play(icon) -- triangle: three thick lines around a filled middle
+	blob(icon, 0.24, 0.5, 0.2, 0.86)
+	blob(icon, 0.52, 0.31, 0.78, 0.2, 30)
+	blob(icon, 0.52, 0.69, 0.78, 0.2, -30)
+	blob(icon, 0.42, 0.5, 0.4, 0.4)
+end
+
+function DRAW.Mission(icon) -- list of three lines
+	for i = 0, 2 do
+		blob(icon, 0.14, 0.2 + i * 0.3, 0.2, 0.2)
+		blob(icon, 0.64, 0.2 + i * 0.3, 0.66, 0.16)
+	end
+end
+
+function DRAW.Check(icon)
+	blob(icon, 0.27, 0.62, 0.48, 0.18, 45)
+	blob(icon, 0.63, 0.48, 0.82, 0.18, -50)
+end
+
+-- Head and shoulders at x, as tall as the icon times `size`.
+local function person(icon: Instance, x: number, y: number, size: number)
+	blob(icon, x, y - 0.22 * size, 0.36 * size, 0.36 * size)
+	corner(blob(icon, x, y + 0.22 * size, 0.6 * size, 0.4 * size), 0.45)
+end
+
+function DRAW.Duel(icon) -- one against one
+	person(icon, 0.2, 0.5, 0.66)
+	person(icon, 0.8, 0.5, 0.66)
+	blob(icon, 0.5, 0.5, 0.08, 0.7, 20)
+end
+
+function DRAW.Team(icon) -- two against two
+	for _, x in { 0.17, 0.83 } do
+		person(icon, x, 0.25, 0.46)
+		person(icon, x, 0.75, 0.46)
+	end
+	blob(icon, 0.5, 0.5, 0.08, 0.9, 20)
+end
+
+function DRAW.Bot(icon) -- head with two eyes, ears and an aerial
+	corner(blob(icon, 0.5, 0.58, 0.7, 0.58), 0.25)
+	blob(icon, 0.5, 0.18, 0.08, 0.28)
+	blob(icon, 0.5, 0.08, 0.16, 0.16)
+	for _, x in { 0.09, 0.91 } do
+		blob(icon, x, 0.58, 0.1, 0.28)
+	end
+	for _, x in { 0.35, 0.65 } do
+		local eye = blob(icon, x, 0.54, 0.15, 0.15)
+		eye.Name = "Hole"
+		eye.BackgroundColor3 = COLOR.Text
+	end
+end
+
+function DRAW.Target(icon)
+	blob(icon, 0.5, 0.5, 0.96, 0.96, 0, 0.1)
+	blob(icon, 0.5, 0.5, 0.6, 0.6, 0, 0.15)
+	blob(icon, 0.5, 0.5, 0.24, 0.24)
+end
+
 function DRAW.Down(icon) -- chevron that points at something below
 	blob(icon, 0.31, 0.5, 0.62, 0.24, 40)
 	blob(icon, 0.69, 0.5, 0.62, 0.24, -40)

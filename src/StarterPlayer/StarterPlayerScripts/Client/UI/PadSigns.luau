@@ -1,5 +1,5 @@
 --!strict
--- Signs above the duel pads: mode, people and state. Readable from the spawn, so the mode is the largest line.
+-- Signs above the duel pads: mode, people and state. Only near the pads: from afar ZoneSigns names the zones.
 -- Text and boxes use Scale only: a billboard sized in studs changes its pixel size with the distance.
 
 local Players = game:GetService("Players")
@@ -13,40 +13,24 @@ local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForCh
 local COLOR = Kit.COLOR
 local POLL = 0.2
 local NOTE_DISTANCE = 60 -- farther away the last line is too small to read
-local MAX_DISTANCE = 250 -- not drawn from the arenas
+local MAX_DISTANCE = 80
 local FULL_SIZE_AT = 24 -- studs: closer than this a sign stops growing on the screen
 local MIN_PIXELS = Vector2.new(40, 30) -- added to the size in studs, keeps far signs readable on a phone
-type Look = {
-	size: Vector2,
-	drop: number,
-	forward: number?,
-	minPixels: Vector2?,
-	farHeight: number?, -- one line of this height until the last line can be read
-	noteDistance: number?,
-}
+
+type Look = { size: Vector2, drop: number }
 local LOOK: { [string]: Look } = {
 	-- `drop` lowers the sign to the top of the gate below it.
-	["1v1"] = { size = Vector2.new(7, 3.4), drop = 0 },
-	["2v2"] = { size = Vector2.new(7, 3.4), drop = 0 },
-	Bot = { size = Vector2.new(7, 3.4), drop = 2 },
-	-- Stands between the spawn and the shop board: small, and in front of its gate instead of above it.
-	-- From the spawn it shows one line only, so it stays below the 1v1 signs behind it on every screen.
-	Practice = {
-		size = Vector2.new(4.8, 2.4),
-		drop = 3.9,
-		forward = 3,
-		minPixels = Vector2.new(14, 14),
-		farHeight = 1.25,
-		noteDistance = 20,
-	},
+	["1v1"] = { size = Vector2.new(5.6, 2.8), drop = 0 },
+	["2v2"] = { size = Vector2.new(6.4, 3.2), drop = 0 },
+	Bot = { size = Vector2.new(6.4, 3.2), drop = 4 },
+	Practice = { size = Vector2.new(6.4, 3.2), drop = 0.5 },
 }
 
 local PadSigns = {}
 
 -- `share` shrinks the part in studs, so a close sign keeps the pixels it had at FULL_SIZE_AT.
-local function signSize(look: Look, height: number, share: number): UDim2
-	local pixels = look.minPixels or MIN_PIXELS
-	return UDim2.new(look.size.X * share, pixels.X, height * share, pixels.Y)
+local function signSize(look: Look, share: number): UDim2
+	return UDim2.new(look.size.X * share, MIN_PIXELS.X, look.size.Y * share, MIN_PIXELS.Y)
 end
 
 local function line(parent: Instance, name: string, y: number, height: number, color: Color3): TextLabel
@@ -68,7 +52,7 @@ function PadSigns.build(parent: Instance, pad: Model, sign: BasePart)
 	gui.LightInfluence = 0
 	gui.MaxDistance = MAX_DISTANCE
 	gui.SizeOffset = Vector2.new(0, 0.5) -- grows upward, away from the gate
-	gui.StudsOffsetWorldSpace = Vector3.new(0, -look.drop, look.forward or 0)
+	gui.StudsOffsetWorldSpace = Vector3.new(0, -look.drop, 0)
 	gui.Adornee = sign
 
 	-- The band is the back plate showing under the front one.
@@ -99,7 +83,6 @@ function PadSigns.build(parent: Instance, pad: Model, sign: BasePart)
 		note = note,
 		detail = detail,
 		shownNear = nil :: boolean?,
-		height = look.size.Y,
 		share = 0,
 	}
 end
@@ -109,7 +92,7 @@ function PadSigns.resize(view: any, eye: Vector3)
 	local share = math.min(1, (at - eye).Magnitude / FULL_SIZE_AT)
 	if share ~= view.share then
 		view.share = share
-		view.gui.Size = signSize(view.look, view.height, share)
+		view.gui.Size = signSize(view.look, share)
 	end
 end
 
@@ -130,9 +113,6 @@ function PadSigns.draw(view: any, near: boolean)
 	end
 	if view.shownNear ~= near then
 		view.shownNear = near
-		local look: Look = view.look
-		view.height = if near then look.size.Y else look.farHeight or look.size.Y
-		view.gui.Size = signSize(look, view.height, view.share)
 		view.note.Visible = near
 		view.title.Size = UDim2.fromScale(0.92, if near then 0.42 elseif single then 0.8 else 0.5)
 		view.title.Position = UDim2.fromScale(0.5, if single then 0.1 else 0.05)
@@ -192,11 +172,11 @@ function PadSigns.start()
 		if camera and not Arena.current() then
 			local eye = camera.CFrame.Position
 			local mine = PadInfo.standing(Arena.localRoot())
-			for pad, view in views do
-				-- The sign of my own pad would cover the shop board. The HUD strip says the same.
-				view.gui.Enabled = pad ~= mine
-				local reach = view.look.noteDistance or NOTE_DISTANCE
-				PadSigns.draw(view, (view.sign.Position - eye).Magnitude <= reach)
+			for _, view in views do
+				-- On a pad the choice is made: the HUD strip says the rest.
+				local away = (view.sign.Position - eye).Magnitude
+				view.gui.Enabled = mine == nil and away <= MAX_DISTANCE -- gui.MaxDistance alone still showed one at 113
+				PadSigns.draw(view, away <= NOTE_DISTANCE)
 			end
 		end
 		task.wait(POLL)

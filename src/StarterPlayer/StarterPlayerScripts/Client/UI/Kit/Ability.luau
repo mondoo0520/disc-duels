@@ -11,7 +11,7 @@ local Abilities =
 local COLOR = Tokens.COLOR
 
 local COVER_TRANSPARENCY = 0.28
-local NAMES = { Disc = "원반", Parry = "받아치기", Dash = "대시" }
+local NAMES = { Disc = "던지기", Parry = "받아치기", Dash = "대시" }
 local MOUSE_KEYS = { Disc = "클릭", Parry = "F", Dash = "Q" }
 local PAD_KEYS = { Disc = Enum.KeyCode.ButtonR2, Parry = Enum.KeyCode.ButtonL2, Dash = Enum.KeyCode.ButtonB }
 local DISC_OUT = "날아가는 중"
@@ -71,7 +71,7 @@ function Ability.newAbility(kind: string, parent: Instance, radius: UDim, touch:
 		Offset = Vector2.new(0, -0.51),
 	})
 
-	local readyName = if touch and kind == "Disc" then "던지기" else (NAMES :: any)[kind]
+	local readyName = (NAMES :: any)[kind]
 	local name = if touch
 		then scaledLabel(frame, "Label", 0.15, 0.69, 0.7, 0.19)
 		else scaledLabel(frame, "Label", 0.04, 0.71, 0.92, 0.23)
@@ -127,6 +127,16 @@ function Ability.padName(key: Enum.KeyCode): string
 		text = key.Name
 	end
 	return (string.gsub(text, "^Button", ""))
+end
+
+-- Name of the key for one ability; "" on a touch screen.
+function Ability.keyOf(kind: string, input: Enum.PreferredInput): string
+	if input == Enum.PreferredInput.Touch then
+		return ""
+	end
+	return if input == Enum.PreferredInput.Gamepad
+		then Ability.padName((PAD_KEYS :: any)[kind])
+		else (MOUSE_KEYS :: any)[kind]
 end
 
 -- Key hint for the device in use. Touch buttons never call this.

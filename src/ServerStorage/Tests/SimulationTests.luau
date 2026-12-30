@@ -281,6 +281,7 @@ do
 	end, 2)
 	check("hit knocks out", hit and w.disc1:GetAttribute("HitSeq") == 1)
 	check("KO record", w.botRoot:GetAttribute("KOBySlot") == 1 and w.botRoot:GetAttribute("KOBounces") == 0)
+	check("KO record: a throw", w.botRoot:GetAttribute("KOParried") == false)
 	check("disc returns after the hit", w.disc1:GetAttribute("State") == "Returning")
 	w.match:SetAttribute("RoundId", 2)
 	w.match:SetAttribute("LiveAt", w.now + 1)
@@ -351,6 +352,7 @@ do
 		return w.botRoot:GetAttribute("KO") == true
 	end, 2)
 	check("rally ends with the owner hit", ownerHit and w.botRoot:GetAttribute("KOBySlot") == 1)
+	check("KO record: a parried disc", w.botRoot:GetAttribute("KOParried") == true)
 	check("no miss was counted", w.root:GetAttribute("ParryMissSeq") == 0, w.root:GetAttribute("ParryMissSeq"))
 	w.space:Destroy()
 end
@@ -567,7 +569,70 @@ do
 	setFlying(w.disc1, 1, w.botRoot.Position - south * (Config.HitRadius + 0.5), south)
 	setFlying(w.disc2, 2, w.root.Position - north * (Config.HitRadius + 0.5), north)
 	w.run(STEP)
-	check("both can go out in one step", w.root:GetAttribute("KO") and w.botRoot:GetAttribute("KO"))
+	check("a person gets the grace, a bot does not", w.root:GetAttribute("KO") ~= true and w.botRoot:GetAttribute("KO") == true)
+	w.run(Config.ParryGrace + STEP)
+	check("both can go out together", w.root:GetAttribute("KO") == true and w.botRoot:GetAttribute("KO") == true)
+	w.space:Destroy()
+end
+
+-- Parry timing (contract 18.1): a disc comes from 50 studs away, the press moves one step at a time.
+-- `accepted` is the length of the time in which a press turns the disc back.
+for _, speed in { Config.PracticeDiscSpeed, Config.DiscSpeed, Config.MaxDiscSpeed } do
+	local accepted, first, last, holes = 0, nil :: number?, nil :: number?, 0
+	local touch = (50 - Config.HitRadius) / speed
+	for press = 0, math.ceil((touch + 0.25) / STEP) do
+		local w = liveWorld()
+		setFlying(w.disc2, 2, w.root.Position - north * 50, north)
+		w.disc2:SetAttribute("Speed", speed)
+		w.run(press * STEP)
+		w.tap("ParryAction")
+		w.run(Config.ParryWindow + Config.ParryGrace + 2 * STEP)
+		if w.disc2:GetAttribute("ParrySeq") == 1 and w.root:GetAttribute("KO") ~= true then
+			accepted += STEP
+			holes += if last and press - last > 1 then 1 else 0
+			first, last = first or press, press
+		end
+		w.space:Destroy()
+	end
+	local want = Config.ParryWindow + Config.ParryGrace
+	table.insert(result.messages, string.format("info: at speed %d a parry counts for %.2f s, from %.2f s before the touch to %.2f s after", speed, accepted, touch - (first or 0) * STEP, (last or 0) * STEP - touch))
+	check(`parry time at speed {speed}`, holes == 0 and accepted > math.min(want, touch + Config.ParryGrace) - 3 * STEP, accepted)
+end
+
+-- The grace: a late press saves, no press is a KO by the thrower, a locked parry gets no grace
+do
+	local function touched(): any
+		local w = liveWorld()
+		setFlying(w.disc2, 2, w.root.Position - north * (Config.HitRadius + 0.5), north)
+		return w
+	end
+	local w = touched()
+	w.run(3 * STEP)
+	check("the disc waits at the touch", (w.disc2:GetAttribute("StrikeAt") or 0) > 0 and w.root:GetAttribute("KO") ~= true)
+	w.tap("ParryAction")
+	check("a late press parries", w.disc2:GetAttribute("ParrySeq") == 1 and w.disc2:GetAttribute("AttackSlot") == 1 and w.disc2:GetAttribute("StrikeAt") == 0)
+	w.run(0.3)
+	check("and nobody is out", w.root:GetAttribute("KO") ~= true)
+	w.space:Destroy()
+
+	w = touched()
+	w.run(Config.ParryGrace + 3 * STEP)
+	check("without a press the hit lands", w.root:GetAttribute("KO") == true and w.root:GetAttribute("KOBySlot") == 2 and w.disc2:GetAttribute("HitSeq") == 1)
+	check("the disc goes home", w.disc2:GetAttribute("State") == "Returning" and w.disc2:GetAttribute("StrikeAt") == 0)
+	w.space:Destroy()
+
+	w = liveWorld()
+	w.tap("ParryAction")
+	w.run(Config.ParryWindow + 2 * STEP)
+	setFlying(w.disc2, 2, w.root.Position - north * (Config.HitRadius + 0.5), north)
+	w.run(2 * STEP)
+	check("no grace while the parry is locked", w.root:GetAttribute("KO") == true)
+	w.space:Destroy()
+
+	w = touched()
+	w.isServer = false
+	w.run(Config.ParryGrace + 5 * STEP)
+	check("the client never decides the hit", w.root:GetAttribute("KO") ~= true)
 	w.space:Destroy()
 end
 

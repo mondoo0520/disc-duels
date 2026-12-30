@@ -1,0 +1,311 @@
+--!strict
+-- The guide of the tutorial: one line at the top with the key to press, how far it is, and a skip button in the corner.
+-- Back in the lobby it offers the next thing to do. Steps are counted by TutorialService (contract 19.3).
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local Defs = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Defs"):WaitForChild("Tutorial")) :: any
+local Controllers = script.Parent.Parent:WaitForChild("Controllers")
+local Arena = require(Controllers:WaitForChild("Arena")) :: any
+local Audio = require(Controllers:WaitForChild("Audio")) :: any
+local Travel = require(Controllers:WaitForChild("Travel")) :: any
+local UiKeys = require(Controllers:WaitForChild("UiKeys")) :: any
+local Kit = require(script.Parent:WaitForChild("Kit")) :: any
+local MatchResult = require(script.Parent:WaitForChild("MatchResult")) :: any
+local PracticeFeedback = require(script.Parent:WaitForChild("PracticeFeedback")) :: any
+local Windows = require(script.Parent:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
+
+local COLOR = Kit.COLOR
+local TEXT = Kit.TEXT
+local STEPS = Defs.STEPS
+local PRAISE_TIME = 0.9 -- the finished step stays this long before the next one is shown
+local PRAISE = "좋아요!"
+local GOODBYE = "다 배웠어요! 로비로 돌아가요"
+local PRAISE_PITCH = 1.3
+local CARD_NAME = "Tutorial" -- in the list of lobby windows
+
+local Tutorial = {}
+
+-- ---------------------------------------------------------------- building
+
+local function buildGuide(gui: Instance)
+	local panel = Kit.panel(gui, "Guide", { BackgroundTransparency = 0.12 })
+	Kit.place(panel, {
+		pc = { 0.5, 0, 0, 16, 720, 108 },
+		tablet = { 0.5, 0, 0, 12, 560, 84 },
+		phone = { 0.5, 0, 0, 4, 420, 68 },
+	})
+	local key = Kit.make("Frame", panel, {
+		Name = "Key",
+		Position = UDim2.fromOffset(12, 12),
+		Size = UDim2.new(0, 84, 1, -24),
+		BackgroundColor3 = COLOR.Card,
+	})
+	Kit.round(key, Kit.RADIUS.Card)
+	local icons: { [string]: Frame } = {}
+	for _, kind in Kit.KINDS do
+		icons[kind] = Kit.icon(key, kind, { AnchorPoint = Vector2.new(0.5, 0), Visible = false })
+	end
+	local keyLabel = Kit.label(key, "Label", TEXT.Small, {
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -4),
+		Size = UDim2.new(1, -8, 0, 26),
+	})
+	Kit.fit(keyLabel, Kit.textSize(TEXT.Small))
+
+	local texts = Kit.group(panel, "Texts", { Position = UDim2.fromOffset(110, 8), Size = UDim2.new(1, -126, 1, -28) })
+	Kit.list(texts, "Y", 0)
+	local main = Kit.label(texts, "Main", TEXT.Strong, {
+		LayoutOrder = 1,
+		Size = UDim2.new(1, 0, 0, 38),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	Kit.fit(main, Kit.textSize(TEXT.Strong))
+	local small = Kit.label(texts, "Small", TEXT.Small, {
+		LayoutOrder = 2,
+		Size = UDim2.new(1, 0, 0, 28),
+		FontFace = Kit.FONT_SUB,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	Kit.fit(small, Kit.textSize(TEXT.Small))
+
+	-- One bar per step along the lower edge.
+	local row = Kit.group(panel, "Steps", {
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 110, 1, -10),
+		Size = UDim2.new(1, -126, 0, 7),
+	})
+	Kit.list(row, "X", 6)
+	local bars = {}
+	for index in STEPS do
+		local bar = Kit.make("Frame", row, {
+			Name = "Step" .. index,
+			LayoutOrder = index,
+			Size = UDim2.fromScale(0, 1),
+			BackgroundColor3 = COLOR.Track,
+		})
+		Kit.round(bar, UDim.new(0.5, 0))
+		Kit.make("UIFlexItem", bar, { FlexMode = Enum.UIFlexMode.Fill })
+		bars[index] = bar
+	end
+	Kit.onLayout(key, function(class)
+		local phone = class == "phone"
+		for _, icon in icons do
+			icon.Size = UDim2.fromOffset(if phone then 40 else 38, if phone then 40 else 38)
+		end
+	end)
+	return { frame = panel, key = key, icons = icons, keyLabel = keyLabel, main = main, small = small, bars = bars }
+end
+
+local function buildCard(gui: Instance, back: Instance)
+	local window = Kit.newWindow(gui, "준비 끝!")
+	window.dim.Parent = back -- covers the notches too
+	local frame = window.frame
+	Kit.place(frame, {
+		pc = { 0.5, 0.5, 0, 0, 620, 300 },
+		tablet = { 0.5, 0.5, 0, 0, 500, 240 },
+		phone = { 0.5, 0.5, 0, 0, 460, 210 },
+	})
+	frame.SelectionGroup = true
+	local body = window.body
+	Kit.pad(body, 28, 0)
+	local label = Kit.label(body, "Label", TEXT.Body, {
+		Size = UDim2.new(1, 0, 0, 72),
+		FontFace = Kit.FONT_SUB,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextWrapped = true,
+	})
+	label.Text = "봇이랑 한 판 해 보세요. 5점을 먼저 따면 이겨요.\n이기면 코인을 받고, 코인으로 원반을 꾸며요."
+	local buttons = Kit.group(body, "Buttons", { AnchorPoint = Vector2.new(0, 1) })
+	Kit.list(buttons, "X", 14)
+	local go = Kit.newButton(buttons, "Go", "봇 결투 하러 가기", "Main")
+	go.button.LayoutOrder = 1
+	local later = Kit.newButton(buttons, "Later", "로비 둘러보기", "Second")
+	later.button.LayoutOrder = 2
+	local header = window.title.Parent :: Frame
+	Kit.onLayout(frame, function(class)
+		local phone = class == "phone"
+		local headerHeight = math.max(76, Kit.touch(56) + 4)
+		header.Size = UDim2.new(1, 0, 0, headerHeight)
+		body.Position = UDim2.fromOffset(0, headerHeight)
+		body.Size = UDim2.new(1, 0, 1, -headerHeight)
+		local height = Kit.touch(64)
+		buttons.Position = UDim2.new(0, 0, 1, if phone then -16 else -28)
+		buttons.Size = UDim2.new(1, 0, 0, height)
+		go.button.Size = UDim2.new(0.5, -7, 1, 0)
+		later.button.Size = UDim2.new(0.5, -7, 1, 0)
+	end)
+	return { window = window, go = go, later = later }
+end
+
+function Tutorial.build(parent: Instance)
+	local gui = Kit.newScreen("TutorialGuide", 11)
+	gui.Enabled = false
+	local guide = buildGuide(gui)
+	local skip = Kit.newButton(gui, "Skip", "건너뛰기", "Second")
+	skip.button.Selectable = false -- the pad has its own key, A must stay the jump button
+	Kit.place(skip.button, {
+		pc = { 1, 0, -24, 24, 196, 56 },
+		tablet = { 1, 0, -14, 14, 150, 44 },
+		phone = { 1, 0, -6, 6, 112, 44 },
+	})
+	Kit.onLayout(skip.button, function()
+		skip.button.Size = UDim2.fromOffset(skip.button.Size.X.Offset, Kit.touch(56))
+	end)
+	local back = Kit.newScreen("TutorialShade", 29, Enum.ScreenInsets.None)
+	local cardGui = Kit.newScreen("TutorialCard", 30, Enum.ScreenInsets.CoreUISafeInsets)
+	local card = buildCard(cardGui, back)
+	local toast = Kit.newToast(cardGui)
+	gui.Parent = parent
+	back.Parent = parent
+	cardGui.Parent = parent
+	return { gui = gui, guide = guide, skip = skip, card = card, toast = toast }
+end
+
+-- ---------------------------------------------------------------- drawing
+
+-- `step` is what the guide teaches, `reached` how many steps are behind the player.
+function Tutorial.draw(refs: any, step: number, reached: number, note: string, input: Enum.PreferredInput)
+	local guide = refs.guide
+	local def = STEPS[math.min(step, #STEPS)]
+	local touch = input == Enum.PreferredInput.Touch
+	for kind, icon in guide.icons do
+		icon.Visible = kind == def.kind
+		icon.Position = if touch then UDim2.fromScale(0.5, 0.2) else UDim2.new(0.5, 0, 0, 6)
+	end
+	guide.keyLabel.Visible = not touch
+	guide.keyLabel.Text = Kit.keyOf(def.kind, input)
+	if step > #STEPS then
+		guide.main.Text = GOODBYE
+		guide.small.Text = ""
+	elseif reached >= step then
+		guide.main.Text = PRAISE
+		guide.small.Text = ""
+	else
+		local pad = input == Enum.PreferredInput.Gamepad
+		guide.main.Text = (touch and def.touch) or (pad and def.pad) or def.text
+		guide.small.Text = if note ~= "" then note else string.format("%s · %d/%d", def.name, step, #STEPS)
+	end
+	guide.main.TextColor3 = if reached >= step then COLOR.Win else COLOR.Text
+	guide.small.TextColor3 = if note ~= "" then COLOR.Sudden else COLOR.Sub
+	for index, bar in guide.bars do
+		bar.BackgroundColor3 = if index <= reached then COLOR.Win elseif index == step then COLOR.Text else COLOR.Track
+	end
+end
+
+local function skipText(input: Enum.PreferredInput): string
+	return if input == Enum.PreferredInput.Touch
+		then "건너뛰기"
+		elseif input == Enum.PreferredInput.Gamepad then "건너뛰기 (↓)"
+		else "건너뛰기 (X)" -- UI.Hud listens to both keys: this is the leave of a practice match
+end
+
+-- ---------------------------------------------------------------- state
+
+local player = Players.LocalPlayer
+local started = false
+local shown = 0 -- step on the guide
+local counted = 0 -- step the server is at
+local nextAt = 0
+local cardOpen = false
+local refs: any = nil
+
+local function setCard(on: boolean)
+	if on == cardOpen then
+		return
+	end
+	if on then
+		Windows.opening(CARD_NAME)
+	end
+	cardOpen = on
+	refs.card.window.setOpen(on)
+end
+
+-- Back from the tutorial: the next thing to do, or where to find it again.
+local function onLeft(last: number)
+	if last > #STEPS then
+		setCard(true)
+	else
+		refs.toast.show("설정에서 튜토리얼을 다시 볼 수 있어요")
+	end
+end
+
+local function update()
+	local match = Arena.current()
+	local value = player:GetAttribute("TutorialStep")
+	local step = if type(value) == "number" then value else 0
+	local now = os.clock()
+	local on = match ~= nil and match:GetAttribute("Tutorial") == true and step > 0
+	if refs.gui.Enabled ~= on then
+		refs.gui.Enabled = on
+	end
+	if not on then
+		if counted > 0 and match == nil and step == 0 then
+			local last = counted
+			counted, shown = 0, 0
+			onLeft(last)
+		end
+		if cardOpen and match then
+			setCard(false)
+		end
+		return
+	end
+	if step ~= counted then
+		if step > counted and counted > 0 then
+			nextAt = now + PRAISE_TIME
+			Audio.play("Countdown", nil, PRAISE_PITCH)
+			Kit.popIn(refs.guide.main)
+		else
+			shown = step
+		end
+		counted = step
+	end
+	if shown ~= counted and now >= nextAt then
+		shown = counted
+	end
+	local input = UserInputService.PreferredInput
+	local def = STEPS[shown]
+	local note = if def and def.botThrows then PracticeFeedback.text(Arena.localRoot(), def.id == "Dash") else ""
+	Tutorial.draw(refs, shown, counted - 1, note, input)
+	refs.skip.set(skipText(input))
+	refs.skip.button.Visible = step <= #STEPS
+end
+
+-- Plays it again, for the settings window.
+function Tutorial.request()
+	local remote = ReplicatedStorage.Shared.Remotes:FindFirstChild("TutorialRequest")
+	if remote and not Arena.current() then
+		(remote :: RemoteEvent):FireServer()
+	end
+end
+
+function Tutorial.start()
+	if started then
+		return
+	end
+	started = true
+	refs = Tutorial.build(player:WaitForChild("PlayerGui"))
+	refs.skip.onPress(function()
+		MatchResult.request("Leave")
+	end)
+	local function close()
+		setCard(false)
+	end
+	local function isOpen(): boolean
+		return cardOpen
+	end
+	Windows.add(CARD_NAME, isOpen, close)
+	UiKeys.onPressed({ Enum.KeyCode.ButtonB }, isOpen, close)
+	refs.card.window.onClose(close)
+	refs.card.later.onPress(close)
+	refs.card.go.onPress(function()
+		close()
+		Travel.go("BotEasy")
+	end)
+	RunService.RenderStepped:Connect(update)
+end
+
+return Tutorial

@@ -9,12 +9,16 @@ local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
 
 local Cosmetics = require(ReplicatedStorage.Shared.Defs.Cosmetics)
 local Profile = require(script.Parent.Profile)
 local RewardRules = require(script.Parent.RewardRules)
 
-local STORE_NAME = "DD_Profile_v1" .. (if RunService:IsStudio() then "_Studio" else "") -- tests never touch live data
+-- Tests never touch live data. Studio: the text attribute TestStore on ServerStorage picks another, empty store, to
+-- start as somebody who has never played.
+local STORE_NAME = "DD_Profile_v1"
+	.. (if RunService:IsStudio() then "_Studio" .. tostring(ServerStorage:GetAttribute("TestStore") or "") else "")
 local KEY_PREFIX = "p_"
 local AUTOSAVE = 60
 local LOCK_STALE = 180 -- three missed saves: the server that held the lock is dead

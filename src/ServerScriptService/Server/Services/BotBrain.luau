@@ -31,6 +31,7 @@ export type Snapshot = {
 	enemyPos: Vector3?, -- nearest enemy still in the round
 	enemyVelocity: Vector3,
 	castWall: CastWall,
+	sudden: boolean?, -- sudden death: the bot leaves its half and looks for the hit
 }
 
 -- A flying disc that can hit the bot.
@@ -64,11 +65,19 @@ local MIN_SIDESTEP = 6
 local KEEP_DISTANCE = 26
 local GOAL_REACHED = 2
 local GOAL_TRIES = 8
+-- Sudden death has to end: bots close in, look harder for a free line and aim better.
+local HUNT_TRIES = 24
+local HUNT_MARGIN = 14 -- studs beyond the bot and its enemy: from behind a cover wall the line is free
+local HUNT_GAP = 8 -- never walks into the enemy
+local HUNT_PATIENCE = 2.5 -- a blind throw costs more here than waiting for a free line
+local SUDDEN_AIM = 0.35 -- share of the aim error
+local SUDDEN_DELAY = 0.5 -- share of the wait before a throw
+local SUDDEN_SPEED = 0.9 -- slow bots walk at least this fast
 
 local DELAY_JITTER = 0.3 -- up to this share is added to throwDelay
 local THROW_PATIENCE = 1 -- waits this long for a free line, then throws anyway
 local THREAT_RADIUS = Config.HitRadius * 1.5
-local PARRY_LEAD = Config.ParryWindow * 0.7 -- pressing earlier risks closing the window too soon
+local PARRY_LEAD = math.min(0.21, Config.ParryWindow * 0.7) -- fixed: a wider window for people must not change the bots
 local DODGE_LEAD = Config.DashTime * 1.5
 local DASH_DISTANCE = Config.DashSpeed * Config.DashTime
 local BANK_X = Config.ArenaWidth / 2 - Config.DiscRadius -- disc center when it touches a side wall
@@ -121,7 +130,8 @@ end
 
 function BotBrain.isInRange(s: Snapshot, pos: Vector3): boolean
 	local depth = (pos.Z - s.center.Z) * s.homeSign
-	return math.abs(pos.X - s.center.X) <= RANGE_X and depth >= MIN_DEPTH and depth <= MAX_DEPTH
+	local least = if s.sudden then -MAX_DEPTH else MIN_DEPTH
+	return math.abs(pos.X - s.center.X) <= RANGE_X and depth >= least and depth <= MAX_DEPTH
 end
 
 -- Aim ---------------------------------------------------------------------------
@@ -149,8 +159,9 @@ local function isBankClear(s: Snapshot, target: Vector3, side: number): boolean
 	return isClear(s, bounce, target)
 end
 
-local function rollAim(memory: Memory, level: Level, rng: Random)
-	memory.aimOffset = rng:NextNumber(-level.aimError, level.aimError)
+local function rollAim(memory: Memory, s: Snapshot, level: Level, rng: Random)
+	local spread = level.aimError * (if s.sudden then SUDDEN_AIM else 1)
+	memory.aimOffset = rng:NextNumber(-spread, spread)
 	memory.leadScale = rng:NextNumber(0, 1) * level.lead
 end
 
@@ -215,14 +226,44 @@ local function pickGoal(memory: Memory, s: Snapshot, rng: Random)
 	memory.goalUntil = s.now + rng:NextNumber(0.8, 2.2)
 end
 
+-- Sudden death: any spot of the arena that is free to walk to and sees the enemy. Without one it goes to the first
+-- reachable spot and looks again from there, so no wall keeps it for long.
+local function pickHunt(memory: Memory, s: Snapshot, enemyPos: Vector3, rng: Random)
+	local low = math.max(math.min(s.myPos.Z, enemyPos.Z) - HUNT_MARGIN, s.center.Z - MAX_DEPTH)
+	local high = math.min(math.max(s.myPos.Z, enemyPos.Z) + HUNT_MARGIN, s.center.Z + MAX_DEPTH)
+	local best: Vector3? = nil
+	for _ = 1, HUNT_TRIES do
+		local goal = Vector3.new(s.center.X + rng:NextNumber(-RANGE_X, RANGE_X), s.myPos.Y, rng:NextNumber(low, high))
+		if
+			flat(goal - s.myPos).Magnitude < MIN_SIDESTEP
+			or flat(goal - enemyPos).Magnitude < HUNT_GAP
+			or not isClear(s, s.myPos, goal)
+		then
+			continue
+		end
+		best = best or goal
+		if isClear(s, goal, enemyPos) then
+			best = goal
+			break
+		end
+	end
+	memory.goal = best
+	memory.goalUntil = s.now + rng:NextNumber(1.2, 2.5)
+end
+
 local function walk(memory: Memory, s: Snapshot, level: Level, rng: Random): Vector3
 	local goal = memory.goal
 	if goal == nil or s.now >= memory.goalUntil or flat(goal - s.myPos).Magnitude <= GOAL_REACHED then
-		pickGoal(memory, s, rng)
+		if s.sudden and s.enemyPos then
+			pickHunt(memory, s, s.enemyPos, rng)
+		else
+			pickGoal(memory, s, rng)
+		end
 		goal = memory.goal
 	end
 	local dir = if goal then flatDir(s.myPos, goal) else nil
-	return if dir then dir * level.moveSpeedMul else Vector3.zero
+	local speed = if s.sudden then math.max(level.moveSpeedMul, SUDDEN_SPEED) else level.moveSpeedMul
+	return if dir then dir * speed else Vector3.zero
 end
 
 -- Decisions -----------------------------------------------------------------------
@@ -233,8 +274,9 @@ function BotBrain.think(memory: Memory, s: Snapshot, level: Level, rng: Random):
 		memory.throwAt = nil
 		memory.shot = nil
 	elseif memory.throwAt == nil then
-		memory.throwAt = s.now + level.throwDelay * (1 + rng:NextNumber(0, DELAY_JITTER))
-		rollAim(memory, level, rng)
+		local delay = level.throwDelay * (if s.sudden then SUDDEN_DELAY else 1)
+		memory.throwAt = s.now + delay * (1 + rng:NextNumber(0, DELAY_JITTER))
+		rollAim(memory, s, level, rng)
 	end
 
 	local move = walk(memory, s, level, rng)
@@ -246,7 +288,7 @@ function BotBrain.think(memory: Memory, s: Snapshot, level: Level, rng: Random):
 	local throwAt = memory.throwAt
 	if throwAt and s.now >= throwAt and memory.shot == nil then
 		memory.shot = chooseShot(s, target, level, rng)
-		if memory.shot == nil and s.now >= throwAt + THROW_PATIENCE then
+		if memory.shot == nil and s.now >= throwAt + (if s.sudden then HUNT_PATIENCE else THROW_PATIENCE) then
 			memory.shot = 0
 		end
 	end
@@ -315,7 +357,7 @@ function BotBrain.react(
 		}
 		memory.attacks[threat.slot] = attack
 		if parry and memory.shot == nil then
-			rollAim(memory, level, rng) -- the parried disc leaves along the current aim
+			rollAim(memory, s, level, rng) -- the parried disc leaves along the current aim
 		end
 	end
 	if attack.done or s.now < attack.seenAt + level.reaction then

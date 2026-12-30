@@ -316,4 +316,38 @@ for _, homeSign in { 1, -1 } do
 	end
 end
 
+-- Sudden death: bots leave their half, come close and see the enemy; they never leave the arena.
+for difficulty = 1, #(Config.BotLevels :: any) do
+	local level = BotBrain.level(difficulty)
+	local rng = Random.new(70 + difficulty)
+	for _, homeSign in { 1, -1 } do
+		local memory = BotBrain.newMemory()
+		local s = snapshot()
+		s.sudden = true
+		s.homeSign = homeSign
+		s.myPos = CENTER + Vector3.new(8, 3, 34 * homeSign)
+		s.enemyPos = CENTER + Vector3.new(-6, 3, -20 * homeSign)
+		local outside = false
+		for _ = 1, math.floor(10 / level.think) do
+			local move = BotBrain.think(memory, s, level, rng)
+			s.myPos += move * Config.ArenaWalkSpeed * level.think
+			s.now += level.think
+			local offset = s.myPos - CENTER
+			outside = outside or math.abs(offset.X) > Config.ArenaWidth / 2 - 2 or math.abs(offset.Z) > Config.ArenaLength / 2 - 2
+		end
+		local gap = math.abs(s.myPos.Z - s.enemyPos.Z)
+		check(`sudden side {homeSign} level {difficulty} closes in`, gap < 24, gap)
+		check(`sudden side {homeSign} level {difficulty} stays inside`, not outside, s.myPos)
+	end
+	local widest = 0
+	for _ = 1, 200 do
+		local memory = BotBrain.newMemory()
+		local s = snapshot()
+		s.sudden = true
+		BotBrain.think(memory, s, level, rng)
+		widest = math.max(widest, math.abs(memory.aimOffset))
+	end
+	check(`sudden level {difficulty} aims better`, widest <= level.aimError * 0.36, widest)
+end
+
 return result

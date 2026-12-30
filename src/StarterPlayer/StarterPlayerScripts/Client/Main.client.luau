@@ -10,6 +10,7 @@ type Entry = { folder: string, name: string, optional: boolean? }
 local MODULES: { Entry } = {
 	{ folder = "Controllers", name = "Arena" },
 	{ folder = "Controllers", name = "Camera" },
+	{ folder = "Controllers", name = "Transition", optional = true },
 	{ folder = "Controllers", name = "Input" },
 	{ folder = "Controllers", name = "DiscView" },
 	{ folder = "Controllers", name = "Effects", optional = true },
@@ -19,12 +20,16 @@ local MODULES: { Entry } = {
 	{ folder = "UI", name = "MatchResult" },
 	{ folder = "UI", name = "LobbyHud", optional = true },
 	{ folder = "UI", name = "PadSigns", optional = true },
+	{ folder = "UI", name = "ZoneSigns", optional = true },
 	{ folder = "UI", name = "Boards", optional = true },
 	{ folder = "UI", name = "Prompts", optional = true }, -- before Shop, which makes the kiosk prompt
 	{ folder = "UI", name = "Shop", optional = true },
 	{ folder = "UI", name = "Quests", optional = true },
+	{ folder = "UI", name = "Play", optional = true },
 	{ folder = "UI", name = "Settings", optional = true },
+	{ folder = "UI", name = "Tutorial", optional = true },
 	{ folder = "Controllers", name = "BotColors", optional = true },
+	{ folder = "Controllers", name = "LobbyMotion", optional = true },
 }
 
 for _, entry in MODULES do

@@ -1,9 +1,12 @@
 --!strict
--- Lobby HUD: level, coins, shop and settings buttons, the waiting strip of a duel pad and the offer to fill it with bots.
+-- Lobby HUD: level and coins at the top, the menu at the bottom (LobbyHud.Dock), the waiting strip of a duel pad
+-- and the offer to fill it with bots.
 -- Hidden during a match: nothing that leads to the shop is on the fight screen.
 -- Level and coins only follow the player attributes, so they come alive when the data part writes them.
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -11,33 +14,29 @@ local Workspace = game:GetService("Workspace")
 
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local PadInfo = require(script.Parent:WaitForChild("PadSigns"):WaitForChild("PadInfo")) :: any
--- The settings window and the shop are extras: when one does not load, the lobby bar still works.
-local function extra(name: string): any
-	local ok, module = pcall(function()
-		return (require :: any)(script.Parent:WaitForChild(name))
-	end)
-	if not ok then
-		warn(`[DD] lobby bar: {name} did not load: {module}`)
-		return nil
-	end
-	return module
-end
-local Settings = extra("Settings")
-local Shop = extra("Shop")
+local Dock = require(script:WaitForChild("Dock")) :: any
+local Windows = require(script:WaitForChild("Windows")) :: any
+-- The windows are extras: when one does not load, the rest of the lobby still works.
+local Play = Windows.load(script.Parent, "Play")
+local Quests = Windows.load(script.Parent, "Quests")
+local Shop = Windows.load(script.Parent, "Shop")
+local Settings = Windows.load(script.Parent, "Settings")
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
+local LoadingScreen = (require :: any)(ReplicatedFirst:WaitForChild("LoadingScreen"))
 
 local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
 local POLL = 0.1
 local REQUEST_GAP = 0.5 -- the server takes one request per half second
 local FILL_WAIT = 2 -- the offer comes back when the server did not answer
+local FILL_TEXT = "봇 부르는 중 · "
 local ROW = 46 -- height of the top row, raised to 44 px on touch screens
 local GAP = 10
 local QUEUE_WIDTH = 520
 local CANCEL_WIDTH = 116
 local STRIP_TRANSPARENCY = 0.05 -- signs and boards right behind a strip would mix with its text
-local QUEST_RIGHT: { [string]: number } = { tablet = 366, phone = 348 } -- kit units; the quest list shares the row there
+local QUEST_RIGHT: { [string]: number } = { tablet = 376, phone = 364 } -- kit units; the mission list shares the row there
 local OFFLINE_AFTER = 10 -- seconds without loaded data before the player is told
 local COIN_POP = 1.15 -- small enough to stay inside the purse, so the row does not move
 local FILL_KEY = Enum.KeyCode.DPadUp
@@ -47,6 +46,7 @@ export type View = {
 	visible: boolean,
 	queue: string, -- "" hides the strip
 	ask: boolean,
+	dock: boolean,
 }
 
 local LobbyHud = {}
@@ -133,7 +133,7 @@ local function buildAsk(gui: ScreenGui)
 		tablet = { 0.5, 0, 0, 6, 525, 56 },
 		phone = { 0.5, 0, 0, 2, 390, 50 },
 	})
-	-- After Kit.place, so this wins: centered, or beside the quest list when the screen is narrow.
+	-- After Kit.place, so this wins: centered, or beside the mission list when the screen is narrow.
 	local function placeAsk()
 		local least = (QUEST_RIGHT[Kit.device()] or 0) + strip.Size.X.Offset / 2
 		local middle = gui.AbsoluteSize.X / Kit.scale() / 2
@@ -161,13 +161,13 @@ local function buildAsk(gui: ScreenGui)
 	return { frame = strip, fill = fill, wait = wait }
 end
 
--- The strip sits on the middle of the screen when it can, else between the coins and the shop button.
+-- The strip sits on the middle of the screen when it can, else between the coins and the right edge.
 local function placeQueue(refs: any)
 	local gui, scale = refs.top, Kit.scale()
 	local origin = gui.AbsolutePosition.X
-	local stats, shop = refs.stats.frame, refs.shop.button
+	local stats = refs.stats.frame
 	local low = stats.AbsolutePosition.X + stats.AbsoluteSize.X - origin + GAP * scale
-	local high = shop.AbsolutePosition.X - origin - GAP * scale
+	local high = gui.AbsoluteSize.X - GAP * scale
 	local width = math.min(QUEUE_WIDTH * scale, high - low)
 	if width <= 0 then
 		return
@@ -183,38 +183,29 @@ function LobbyHud.build(parent: Instance)
 	-- The row shares the top bar with the Roblox buttons. Its height and free width differ per device.
 	local top = Kit.newScreen("LobbyTop", 8, Enum.ScreenInsets.TopbarSafeInsets)
 	local below = Kit.newScreen("LobbyBelow", 8, Enum.ScreenInsets.CoreUISafeInsets)
+	local menu = Kit.newScreen("LobbyMenu", 8, Enum.ScreenInsets.CoreUISafeInsets)
 	local stats = buildStats(top)
-	local shop = Kit.newButton(top, "ShopButton", "상점", "Second", "Shop")
-	shop.button.AnchorPoint = Vector2.new(1, 0.5)
-	local settings = Kit.newButton(top, "SettingsButton", "", "Second", "Gear")
-	settings.button.AnchorPoint = Vector2.new(1, 0.5)
-	settings.button.Position = UDim2.new(1, -GAP, 0.5, 0)
 	local refs = {
 		top = top,
 		below = below,
+		menu = menu,
 		stats = stats,
-		shop = shop,
-		settings = settings,
 		queue = buildQueue(top),
 		ask = buildAsk(below),
+		dock = Dock.build(menu),
 	}
 	local function fit()
 		placeQueue(refs)
 	end
-	Kit.onLayout(shop.button, function()
-		local row = Kit.touch(ROW)
-		settings.button.Size = UDim2.fromOffset(row, row)
-		shop.button.Size = UDim2.fromOffset(150, row)
-		shop.button.Position = UDim2.new(1, -row - 2 * GAP, 0.5, 0)
-		fit()
-	end)
-	for _, object in { top, stats.frame, shop.button } do
+	Kit.onLayout(refs.queue.frame, fit)
+	for _, object in { top, stats.frame } do
 		object:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 		object:GetPropertyChangedSignal("AbsolutePosition"):Connect(fit)
 	end
 	LobbyHud.drawKeys(refs, UserInputService.PreferredInput)
 	top.Parent = parent
 	below.Parent = parent
+	menu.Parent = parent
 	fit()
 	return refs
 end
@@ -243,6 +234,13 @@ function LobbyHud.draw(refs: any, view: View)
 	local queue, ask = view.queue ~= "", view.ask
 	refs.top.Enabled = view.visible
 	refs.below.Enabled = view.visible
+	if refs.menu.Enabled ~= view.dock then
+		if not view.dock and Kit.holdsSelection(refs.menu) then
+			GuiService.SelectedObject = nil
+		end
+		refs.menu.Enabled = view.dock
+		refs.dock.refresh()
+	end
 	if queue and refs.queue.label.Text ~= view.queue then
 		refs.queue.label.Text = view.queue
 	end
@@ -280,15 +278,16 @@ end
 -- ---------------------------------------------------------------- state
 
 local started = false
-local view: View = { visible = true, queue = "", ask = false }
+local view: View = { visible = true, queue = "", ask = false, dock = true }
 local currentPad: Instance? = nil
 local steppedAt = 0
 local left = false -- pressed cancel: stay quiet until the character steps off
 local askMutedUntil = 0
+local filled = false -- muted because bots are on their way, not because the player rather waits
 local lastRequest = -math.huge
 local startedAt = 0
 local lastCoins: number? = nil
-local coinsGained = false -- shown at the next moment the row is visible
+local coinsGained = false -- shown at the next moment the row can be seen
 
 local function request(action: string): boolean
 	local pad = currentPad
@@ -314,16 +313,19 @@ local function update(refs: any)
 		steppedAt = now
 		left = false
 		askMutedUntil = 0
+		filled = false
 	end
 	if pad and not left then
-		view.queue = LobbyHud.queueText(pad, now - steppedAt)
+		local filling = PadInfo.state(pad) == "Waiting" and now < askMutedUntil and filled
+		view.queue = if filling then FILL_TEXT .. PadInfo.label(pad) else LobbyHud.queueText(pad, now - steppedAt)
 		view.ask = PadInfo.state(pad) == "Waiting" and pad:GetAttribute("OfferBots") == true and now >= askMutedUntil
 	else
 		view.queue = ""
 		view.ask = false
 	end
+	view.dock = view.visible and not Windows.anyOpen()
 	LobbyHud.draw(refs, view)
-	if coinsGained and view.visible then
+	if coinsGained and view.visible and not LoadingScreen.isShown() then
 		coinsGained = false
 		LobbyHud.popCoins(refs)
 	end
@@ -342,13 +344,14 @@ end
 local function onFill()
 	if view.ask and request("FillBots") then
 		askMutedUntil = os.clock() + FILL_WAIT
+		filled = true
 	end
 end
 
 local function setUpKeys()
 	local function isOn(): boolean
 		-- In a window the direction pad moves the selection.
-		return view.queue ~= "" and not (Shop and Shop.isOpen()) and not (Settings and Settings.isOpen())
+		return view.queue ~= "" and not Windows.anyOpen()
 	end
 	UiKeys.onPressed({ FILL_KEY }, isOn, onFill)
 	UiKeys.onPressed({ LEAVE_KEY }, isOn, onCancel)
@@ -392,23 +395,17 @@ function LobbyHud.start()
 	startedAt = os.clock()
 	local refs = LobbyHud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	watchStats(refs)
-	refs.shop.onPress(function()
-		if Settings then
-			Settings.close()
-		end
-		if Shop then
-			Shop.open()
-		end
-	end)
-	refs.settings.onPress(function()
-		if Settings then
-			Settings.open()
-		end
-	end)
+	for name, window in { play = Play, quests = Quests, shop = Shop, settings = Settings } do
+		refs.dock[name].onPress(function()
+			window.open()
+			update(refs) -- the menu gives way at once
+		end)
+	end
 	refs.queue.cancel.onPress(onCancel)
 	refs.ask.fill.onPress(onFill)
 	refs.ask.wait.onPress(function()
 		askMutedUntil = math.huge -- until the character steps off
+		filled = false
 	end)
 	setUpKeys()
 	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()

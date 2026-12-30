@@ -197,6 +197,13 @@ local function onPadRequest(player: Player, padName: unknown, action: unknown)
 	end
 end
 
+-- Someone who travels to a pad wants to play: an earlier Leave on it no longer counts.
+function DuelPadService.welcome(player: Player)
+	for _, pad in pads do
+		pad.dismissed[player] = nil
+	end
+end
+
 -- One line per pad, for the debug hook.
 function DuelPadService.getState(): string
 	local lines: { string } = {}

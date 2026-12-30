@@ -1,6 +1,7 @@
 --!strict
--- Fight HUD: score strip, notice line, countdown, round result, PC ability row, crosshair and ally marker.
--- Practice uses the same strip with a leave button. The match result screen is UI.MatchResult.
+-- Fight HUD: score strip, notice line, countdown, round result with its reason, PC ability row, crosshair,
+-- ally marker and the arrows to the opponents (Hud.Rivals).
+-- Practice uses the same strip with a leave button, and so does a match with nobody but bots. The match result screen is UI.MatchResult.
 -- No shop buttons or purchase prompts here: nothing is sold on the fight screen.
 
 local HttpService = game:GetService("HttpService")
@@ -18,6 +19,8 @@ local LongValue = (require :: any)(Shared:WaitForChild("LongValue"))
 local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local MatchResult = require(script.Parent:WaitForChild("MatchResult")) :: any
+local PracticeFeedback = require(script.Parent:WaitForChild("PracticeFeedback")) :: any
+local Rivals = require(script:WaitForChild("Rivals")) :: any
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
 
@@ -29,16 +32,28 @@ local SCORE_DELAY = 0.5 -- the strip changes this long after the result word app
 local POLL = 0.1 -- faces, KO marks and the ally marker
 local LEAVE_KEY = Enum.KeyCode.X -- the mouse is locked in practice, so the button also has a key
 local LEAVE_PAD = Enum.KeyCode.DPadDown
-local SUDDEN_NOTE = "원반이 더 빨라지고 더 많이 튕긴다"
+local LEAVE_AGAIN = 5 -- seconds for the second press that leaves a match
+local LEAVE_NOTE = "한 번 더 누르면 나가요. 이 판은 진 걸로 돼요"
+local SUDDEN_NOTE = "원반이 더 빨라지고 더 많이 튕겨요"
 local RULE_NOTE = string.format("원반으로 맞혀요 · %d점 먼저 따면 승리", Config.WinScore)
 local CLOCK_NOTE = "가운데 숫자가 0이 되면 서든데스"
 local LOST_NOTE = "원반에 맞으면 아웃! 받아치거나 대시로 피해요"
 local OUT_NOTE = "아웃! 이번 라운드는 팀원을 지켜봐요"
 
+-- A knockout as the round result tells it.
+export type Ko = {
+	slot: number, -- who is out
+	bySlot: number, -- whose hit it was
+	bounces: number,
+	parried: boolean, -- the disc was sent back, not thrown
+	effect: any, -- cosmetics entry
+}
+
 -- What is on screen. Reused every frame; `draw` writes only what changed.
 export type View = {
 	strip: boolean,
 	practice: boolean,
+	tutorial: boolean, -- UI.Tutorial has the top of the screen, with its own way out
 	mine: number,
 	theirs: number,
 	timer: string,
@@ -47,7 +62,11 @@ export type View = {
 	countdown: string,
 	word: string,
 	wordColor: Color3,
-	ko: any, -- cosmetics entry of the KO effect line
+	cause: string, -- under the word: how the disc got there
+	effect: string, -- under the cause: the KO effect, when it is not the default one
+	rarity: string,
+	leave: string, -- text of the leave button, "" hides it
+	leaveSure: boolean, -- the next press leaves
 	status: boolean,
 	crosshair: boolean,
 }
@@ -58,6 +77,7 @@ function Hud.newView(): View
 	return {
 		strip = false,
 		practice = false,
+		tutorial = false,
 		mine = 0,
 		theirs = 0,
 		timer = "",
@@ -66,7 +86,11 @@ function Hud.newView(): View
 		countdown = "",
 		word = "",
 		wordColor = COLOR.Text,
-		ko = nil,
+		cause = "",
+		effect = "",
+		rarity = "Default",
+		leave = "",
+		leaveSure = false,
 		status = false,
 		crosshair = false,
 	}
@@ -112,27 +136,40 @@ local function buildStrip(gui: Instance)
 	return { frame = strip, alarm = alarm, mine = mine, theirs = theirs, timer = timer }
 end
 
--- "KO effect: name" chip under the round result word.
-local function buildKoLine(gui: Instance)
-	local chip = Kit.panel(gui, "KoEffect", {
+-- Under the round result word: a chip with the reason, and a small line with the KO effect.
+local function buildCause(gui: Instance)
+	local chip = Kit.panel(gui, "Cause", {
 		Visible = false,
 		AutomaticSize = Enum.AutomaticSize.X,
 		AnchorPoint = Vector2.new(0.5, 0),
 	})
 	Kit.pad(chip, 18)
-	Kit.list(chip, "X", 10)
-	local dot = Kit.make("Frame", chip, { Name = "Rarity", Size = UDim2.fromOffset(14, 14), LayoutOrder = 1 })
-	Kit.round(dot, UDim.new(0.5, 0))
 	local label = Kit.label(chip, "Label", TEXT.Strong, {
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromScale(0, 1),
+	})
+	local line = Kit.group(gui, "KoEffect", {
+		Visible = false,
+		AutomaticSize = Enum.AutomaticSize.X,
+		AnchorPoint = Vector2.new(0.5, 0),
+	})
+	Kit.list(line, "X", 8)
+	local dot = Kit.make("Frame", line, { Name = "Rarity", Size = UDim2.fromOffset(12, 12), LayoutOrder = 1 })
+	Kit.round(dot, UDim.new(0.5, 0))
+	local effect = Kit.label(line, "Label", TEXT.Small, {
 		LayoutOrder = 2,
 		AutomaticSize = Enum.AutomaticSize.X,
 		Size = UDim2.fromScale(0, 1),
 	})
+	Kit.edge(effect)
 	Kit.onLayout(chip, function(class)
-		chip.Position = UDim2.fromScale(0.5, if class == "phone" then 0.507 else 0.457)
+		local y = if class == "phone" then 0.507 else 0.457
+		chip.Position = UDim2.fromScale(0.5, y)
 		chip.Size = UDim2.fromOffset(0, 52)
+		line.Position = UDim2.new(0.5, 0, y, 60)
+		line.Size = UDim2.fromOffset(0, 30)
 	end)
-	return { frame = chip, dot = dot, label = label }
+	return { frame = chip, label = label, line = line, dot = dot, effect = effect }
 end
 
 function Hud.build(parent: Instance)
@@ -160,7 +197,7 @@ function Hud.build(parent: Instance)
 		tablet = { 0.5, 0.4065, 0, 0, 369, 75 },
 		phone = { 0.5, 0.417, 0, 0, 300, 60 },
 	})
-	local koLine = buildKoLine(gui)
+	local cause = buildCause(gui)
 
 	-- Keyboard and gamepad only. The touch buttons show the same on a phone.
 	local status = Kit.group(gui, "Status", { Visible = false })
@@ -183,7 +220,7 @@ function Hud.build(parent: Instance)
 	leave.button.Visible = false
 	leave.button.Selectable = false -- the pad has its own key, A must stay the jump button
 	Kit.place(leave.button, {
-		pc = { 0.5, 0, 195, 23, 170, 56, 0, 0 },
+		pc = { 0.5, 0, 195, 23, 210, 56, 0, 0 },
 		tablet = { 0.5, 0, 145, 14, 120, 44, 0, 0 },
 		phone = { 0.5, 0, 118, 2, 100, 44, 0, 0 },
 	})
@@ -218,13 +255,14 @@ function Hud.build(parent: Instance)
 		notice = notice,
 		countdown = countdown,
 		word = word,
-		koLine = koLine,
+		cause = cause,
 		dim = dim,
 		crosshair = crosshair,
 		status = status,
 		abilities = abilities,
 		leave = leave,
 		ally = ally,
+		pointAt = Rivals.build(center),
 		shown = {} :: { [string]: any },
 	}
 	Hud.setSize(refs, 1)
@@ -255,13 +293,19 @@ end
 function Hud.draw(refs: any, view: View)
 	local shown = refs.shown
 	local strip = refs.strip
-	if isNew(shown, "strip", view.strip) then
-		strip.frame.Visible = view.strip
+	local stripOn = view.strip and not view.tutorial
+	if isNew(shown, "strip", stripOn) then
+		strip.frame.Visible = stripOn
+	end
+	if isNew(shown, "leave", view.leave) then
+		refs.leave.button.Visible = view.leave ~= ""
+		if view.leave ~= "" then
+			refs.leave.set(view.leave, if view.leaveSure then "Main" else "Second")
+		end
 	end
 	if isNew(shown, "practice", view.practice) then
 		strip.mine.side.Visible = not view.practice
 		strip.theirs.side.Visible = not view.practice
-		refs.leave.button.Visible = view.practice
 	end
 	if isNew(shown, "mine", view.mine) then
 		strip.mine.score.Text = tostring(view.mine)
@@ -300,13 +344,16 @@ function Hud.draw(refs: any, view: View)
 			Kit.popIn(refs.word)
 		end
 	end
-	local ko = if view.word ~= "" then view.ko else nil
-	if isNew(shown, "ko", ko) then
-		refs.koLine.frame.Visible = ko ~= nil
-		if ko then
-			refs.koLine.label.Text = "KO 이펙트: " .. ko.name
-			refs.koLine.dot.BackgroundColor3 = (Kit.RARITY[ko.rarity] or Kit.RARITY.Default).color
-		end
+	local cause = if view.word ~= "" then view.cause else ""
+	if isNew(shown, "cause", cause) then
+		refs.cause.label.Text = cause
+		refs.cause.frame.Visible = cause ~= ""
+	end
+	local effect = if view.word ~= "" then view.effect else ""
+	if isNew(shown, "effect", effect) then
+		refs.cause.effect.Text = effect
+		refs.cause.dot.BackgroundColor3 = (Kit.RARITY[view.rarity] or Kit.RARITY.Default).color
+		refs.cause.line.Visible = effect ~= ""
 	end
 	if isNew(shown, "status", view.status) then
 		refs.status.Visible = view.status
@@ -325,11 +372,15 @@ local roundId: number? = nil
 local startMine, startTheirs = 0, 0 -- score when the round began
 local endedRound: number? = nil
 local endedAt = 0
-local koItem: any = nil
+local ko: Ko? = nil
+local leaveUntil = 0 -- a press before this leaves the match
+local NOBODY: { BasePart } = {}
+local rivals = NOBODY
 local wasSudden = false
 local noticeUntil = 0
 local nextPoll = 0
 local listHidden = false
+local mayLeave = false
 local parryQuest: any = nil -- the starter quest of practice while its coins are not paid yet
 
 local function numberAttribute(inst: Instance, name: string): number
@@ -347,9 +398,9 @@ function Hud.isResultShown(): boolean
 	return view.word ~= ""
 end
 
--- KO effect of whoever knocked out `slot`, or nil when that slot was not knocked out.
+-- The knockout of `slot`, or nil when that slot was not knocked out.
 -- A forced KO has no attacker and shows the default effect.
-local function koOf(match: Folder, slot: number): any
+local function koOf(match: Folder, slot: number): Ko?
 	local id = MatchState.idOf(match, slot)
 	local root: BasePart? = if id ~= 0 then MatchState.getRoot(id) else nil
 	if not root or root:GetAttribute("KO") ~= true then
@@ -365,26 +416,61 @@ local function koOf(match: Folder, slot: number): any
 			owner = attackerRoot and attackerRoot.Parent
 		end
 	end
-	return Cosmetics.get("KO", owner and owner:GetAttribute("EquipKO"))
+	return {
+		slot = slot,
+		bySlot = bySlot,
+		bounces = numberAttribute(root, "KOBounces"),
+		parried = root:GetAttribute("KOParried") == true,
+		effect = Cosmetics.get("KO", owner and owner:GetAttribute("EquipKO")),
+	}
 end
 
--- KO effect that ended the round for `losingTeam`: mine if I was hit, else a teammate's.
-function Hud.koEffect(match: Folder, losingTeam: number, mySlot: number): any
+-- The knockout that tells how `losingTeam` lost the round: mine if I was hit, else a teammate's.
+function Hud.knockout(match: Folder, losingTeam: number, mySlot: number): Ko?
 	if MatchState.teamOf(match, mySlot) == losingTeam then
-		local item = koOf(match, mySlot)
-		if item then
-			return item
+		local mine = koOf(match, mySlot)
+		if mine then
+			return mine
 		end
 	end
 	for slot = 1, MatchState.MAX_SLOTS do
 		if MatchState.teamOf(match, slot) == losingTeam then
-			local item = koOf(match, slot)
-			if item then
-				return item
+			local other = koOf(match, slot)
+			if other then
+				return other
 			end
 		end
 	end
 	return nil
+end
+
+-- One line on how the disc got there, so a lost round teaches something. `won`: my team made the hit.
+function Hud.causeText(what: Ko, mySlot: number, won: boolean): string
+	if what.bySlot == 0 then
+		return ""
+	end
+	local who = if (if won then what.bySlot else what.slot) == mySlot then "" else "팀원이 "
+	local bounced = if what.bounces > 0 then string.format("벽에 %d번 튕", what.bounces) else ""
+	if won then
+		if what.parried then
+			return who .. (if bounced ~= "" then "받아친 원반을 " .. bounced .. "겨서 맞혔어요!" else "원반을 받아쳐서 맞혔어요!")
+		end
+		return who .. (if bounced ~= "" then bounced .. "겨서 맞혔어요!" else "바로 맞혔어요!")
+	end
+	local disc = if bounced ~= "" then bounced .. "긴" else "똑바로 날아온"
+	if what.parried then
+		disc = if bounced ~= "" then "상대가 받아쳐서 " .. disc else "상대가 받아친"
+	end
+	return who .. disc .. " 원반에 맞았어요"
+end
+
+-- "" for the default effect: only what somebody picked is worth a line.
+function Hud.effectText(what: Ko, mySlot: number, won: boolean): string
+	if what.bySlot == 0 or what.effect.rarity == "Default" then
+		return ""
+	end
+	local whose = if not won then "상대" elseif what.bySlot == mySlot then "내" else "팀원"
+	return string.format("%s KO 이펙트 · %s", whose, what.effect.name)
 end
 
 local function drawFace(match: Folder, face: any, slot: number, color: Color3): BasePart?
@@ -399,6 +485,7 @@ local function pollPeople(refs: any, match: Folder, mySlot: number, myTeam: numb
 	drawFace(match, refs.strip.mine.faces[1], mySlot, COLOR.Mine)
 	local mine, theirs = 1, 0
 	local allyRoot: BasePart? = nil
+	rivals = {}
 	for slot = 1, MatchState.MAX_SLOTS do
 		local team = MatchState.teamOf(match, slot)
 		if slot ~= mySlot and MatchState.idOf(match, slot) ~= 0 and (team == 1 or team == 2) then
@@ -407,8 +494,18 @@ local function pollPeople(refs: any, match: Folder, mySlot: number, myTeam: numb
 				allyRoot = drawFace(match, refs.strip.mine.faces[mine], slot, COLOR.Mine)
 			elseif team ~= myTeam and theirs < 2 then
 				theirs += 1
-				drawFace(match, refs.strip.theirs.faces[theirs], slot, COLOR.Enemy)
+				local root = drawFace(match, refs.strip.theirs.faces[theirs], slot, COLOR.Enemy)
+				if root and root:GetAttribute("KO") ~= true then
+					table.insert(rivals, root)
+				end
 			end
+		end
+	end
+	-- Someone who left the match has no slot any more: an empty face, crossed out.
+	for side, count in { [refs.strip.mine] = mine, [refs.strip.theirs] = theirs } do
+		for i = count + 1, #side.faces do
+			side.faces[i].set(0, if side == refs.strip.mine then COLOR.Mine else COLOR.Enemy)
+			side.faces[i].setOut(true)
 		end
 	end
 	local perSide = if match:GetAttribute("Mode") == "2v2" then 2 else math.max(mine, theirs)
@@ -432,15 +529,18 @@ end
 
 -- What to do in practice, said on the screen itself: the quest list is hidden here.
 local function practiceHint(refs: any): string
+	local wrong = PracticeFeedback.text(Arena.localRoot())
 	if parryQuest and parryQuest.progress >= parryQuest.goal then
-		return "받아치기 성공! 나가면 코인을 받아요"
+		return "미션 완료! 나가면 코인을 받아요"
+	elseif wrong ~= "" then
+		return wrong
 	end
 	local how = "원반이 날아오면 받아치기 버튼"
 	if UserInputService.PreferredInput ~= Enum.PreferredInput.Touch then
 		local cell = refs.abilities[table.find(Kit.KINDS, "Parry")]
 		how = "원반이 날아오면 " .. cell.key.Text .. "로 받아치기"
 	end
-	return if parryQuest then string.format("%s · %d/%d", how, parryQuest.progress, parryQuest.goal) else how
+	return how
 end
 
 local function watchParryQuest()
@@ -462,7 +562,7 @@ local function readRound(match: Folder, id: number, mine: number, theirs: number
 	if id ~= roundId then
 		roundId = id
 		startMine, startTheirs = mine, theirs
-		koItem = nil
+		ko = nil
 		wasSudden = false
 		local hold = math.max(0, untilLive) + ROUND_NOTICE_TIME
 		if view.practice then
@@ -517,18 +617,54 @@ local function readRoundEnd(match: Folder, slot: number, myTeam: number, mine: n
 		return -- the new round is already announced, only the phase is late
 	end
 	local won, lost = mine > startMine, theirs > startTheirs
-	if not koItem and won ~= lost then
-		koItem = Hud.koEffect(match, if won then 3 - myTeam else myTeam, slot)
+	if not ko and won ~= lost then
+		ko = Hud.knockout(match, if won then 3 - myTeam else myTeam, slot)
 	end
 	local elapsed = now - endedAt - Config.KoLinger
 	if elapsed >= 0 then
 		view.word = if won then "라운드 승리" elseif lost then "라운드 패배" else "무승부"
 		view.wordColor = if won then COLOR.Win elseif lost then COLOR.Lose else COLOR.Text
-		view.ko = koItem
+		if ko then
+			view.cause, view.effect = Hud.causeText(ko, slot, won), Hud.effectText(ko, slot, won)
+			view.rarity = ko.effect.rarity
+		end
 	end
 	if elapsed >= SCORE_DELAY then
 		view.mine, view.theirs = mine, theirs
 	end
+end
+
+-- Practice, or a fight that still runs with no other person in it (the server checks the same).
+local function canLeave(match: Folder, slot: number): boolean
+	if view.practice then
+		return true
+	end
+	local phase = match:GetAttribute("Phase")
+	if (phase ~= "Round" and phase ~= "RoundEnd") or Arena.isDecided(match) then
+		return false
+	end
+	for other = 1, MatchState.MAX_SLOTS do
+		if other ~= slot and MatchState.getPlayer(MatchState.idOf(match, other)) then
+			return false
+		end
+	end
+	return true
+end
+
+local function drawLeave(on: boolean)
+	view.leaveSure = on and os.clock() < leaveUntil
+	if not on then
+		view.leave = ""
+		return
+	end
+	local input = UserInputService.PreferredInput
+	view.leave = (if view.leaveSure then "진짜 나가기" else "나가기")
+		.. (
+			if input == Enum.PreferredInput.Touch
+				then ""
+				elseif input == Enum.PreferredInput.Gamepad then " (↓)"
+				else " (" .. LEAVE_KEY.Name .. ")"
+		)
 end
 
 local function update(refs: any)
@@ -548,7 +684,7 @@ local function update(refs: any)
 	local phase = match and match:GetAttribute("Phase")
 	view.strip = (myTeam == 1 or myTeam == 2) and (phase == "Loading" or phase == "Round" or phase == "RoundEnd")
 	view.countdown, view.word = "", ""
-	view.ko = nil
+	view.cause, view.effect = "", ""
 	view.crosshair = false
 	if now >= noticeUntil or not view.strip then
 		view.notice = ""
@@ -568,12 +704,17 @@ local function update(refs: any)
 			view.timer = tostring(Config.SuddenDeathAfter)
 		end
 		if view.practice then
-			view.timer = "연습장"
+			-- The count of the mission stays in the strip: the line below also says what went wrong.
+			view.timer = if parryQuest and not view.tutorial
+				then string.format("받아치기 %d/%d", math.min(parryQuest.progress, parryQuest.goal), parryQuest.goal)
+				else "연습장"
 			view.sudden = false
-			view.notice = practiceHint(refs)
+			view.tutorial = match:GetAttribute("Tutorial") == true
+			view.notice = if view.tutorial then "" else practiceHint(refs)
 		end
 	else
 		view.practice = false
+		view.tutorial = false
 		view.sudden = false
 		if phase == "Result" then
 			roundId = nil -- a rematch starts over in the same folder
@@ -585,7 +726,18 @@ local function update(refs: any)
 		pollPeople(refs, match, slot, myTeam)
 	elseif not view.strip then
 		refs.ally.Enabled = false
+		rivals = NOBODY
 	end
+	refs.pointAt(if view.word == "" then rivals else NOBODY)
+	mayLeave = match ~= nil and slot ~= nil and view.strip and canLeave(match, slot)
+	if not mayLeave and leaveUntil > 0 then
+		leaveUntil = 0 -- the match was decided before the second press
+		if view.notice == LEAVE_NOTE then
+			noticeUntil = 0
+			view.notice = ""
+		end
+	end
+	drawLeave(mayLeave and not view.tutorial)
 
 	local input = UserInputService.PreferredInput
 	view.status = view.strip
@@ -601,29 +753,24 @@ local function update(refs: any)
 	end
 end
 
--- Practice: the leave button also works with a key, because the mouse is locked to the crosshair.
+-- The leave button also works with a key, because the mouse is locked to the crosshair.
+-- Leaving a match counts as a loss, so it takes a second press.
 local function setUpLeave(refs: any)
 	local function leave()
-		if view.practice then
+		if not mayLeave then
+			return
+		elseif view.practice or os.clock() < leaveUntil then
+			leaveUntil = 0
 			MatchResult.request("Leave")
+		else
+			leaveUntil = os.clock() + LEAVE_AGAIN
+			setNotice(LEAVE_NOTE, LEAVE_AGAIN)
 		end
 	end
 	refs.leave.onPress(leave)
 	UiKeys.onPressed({ LEAVE_KEY, LEAVE_PAD }, function()
-		return view.practice
+		return mayLeave
 	end, leave)
-
-	local function label()
-		local input = UserInputService.PreferredInput
-		refs.leave.set(
-			if input == Enum.PreferredInput.Touch
-				then "나가기"
-				elseif input == Enum.PreferredInput.Gamepad then "나가기 (↓)"
-				else "나가기 (" .. LEAVE_KEY.Name .. ")"
-		)
-	end
-	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(label)
-	label()
 end
 
 function Hud.start()
