@@ -10,6 +10,8 @@ local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
 local COLUMNS, ROWS = 3, 2
 local BUTTON_WIDTH = 150
+local NOTE_TOP, NOTE_HEIGHT = 40, 28
+local PRICE_HEIGHT = 30
 
 local Products = {}
 
@@ -28,16 +30,19 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 		local padding = Kit.pad(cell, 22, 22)
 		local top = Kit.group(cell, "Top", { Size = UDim2.new(1, 0, 0, 36) })
 		Kit.list(top, "X", 8, { HorizontalAlignment = Enum.HorizontalAlignment.Left })
-		Kit.icon(top, if product.kind == "Pass" then "Disc" else "Coin", { LayoutOrder = 1 })
+		local hasPicture = product.icon > 0
+		if not hasPicture then
+			Kit.icon(top, if product.kind == "Pass" then "Disc" else "Coin", { LayoutOrder = 1 })
+		end
 		local name = Kit.label(top, "Name", TEXT.Strong, {
 			LayoutOrder = 2,
-			Size = UDim2.new(1, -36, 1, 0),
+			Size = UDim2.new(1, if hasPicture then 0 else -36, 1, 0),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 		})
 		name.Text = product.name
 		local note = Kit.label(cell, "Note", TEXT.Small, {
-			Position = UDim2.fromOffset(0, 40),
+			Position = UDim2.fromOffset(0, NOTE_TOP),
 			FontFace = Kit.FONT_SUB,
 			TextColor3 = COLOR.Sub,
 			TextWrapped = true,
@@ -45,12 +50,24 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 			TextYAlignment = Enum.TextYAlignment.Top,
 		})
 		note.Text = product.note
+		-- The product's own icon fills the free corner next to the price and the button.
+		if hasPicture then
+			local picture = Kit.make("ImageLabel", cell, {
+				Name = "Picture",
+				AnchorPoint = Vector2.new(0, 1),
+				Position = UDim2.fromScale(0, 1),
+				Size = UDim2.new(1, -BUTTON_WIDTH - 12, 1, -NOTE_TOP - NOTE_HEIGHT - 8),
+				BackgroundColor3 = COLOR.Picture,
+				Image = `rbxassetid://{product.icon}`,
+			})
+			Kit.square(picture)
+			Kit.round(picture, Kit.RADIUS.Card)
+		end
 		local price = Kit.label(cell, "Price", TEXT.Small, {
-			AnchorPoint = Vector2.new(0, 1),
-			Position = UDim2.fromScale(0, 1),
+			AnchorPoint = Vector2.new(1, 1),
 			FontFace = Kit.FONT_SUB,
 			TextColor3 = COLOR.Faint,
-			TextXAlignment = Enum.TextXAlignment.Left,
+			TextXAlignment = Enum.TextXAlignment.Right,
 		})
 		local buy = Kit.newButton(cell, "Buy", "", "Off")
 		buy.button.AnchorPoint = Vector2.new(1, 1)
@@ -64,8 +81,9 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 			padding.PaddingLeft, padding.PaddingRight = inside, inside
 			padding.PaddingTop, padding.PaddingBottom = inside, inside
 			buy.button.Size = UDim2.fromOffset(BUTTON_WIDTH, height)
-			price.Size = UDim2.new(1, -BUTTON_WIDTH - 8, 0, height)
-			note.Size = UDim2.new(1, 0, 1, -40 - height)
+			price.Position = UDim2.new(1, 0, 1, -height - 6)
+			price.Size = UDim2.fromOffset(BUTTON_WIDTH, PRICE_HEIGHT)
+			note.Size = UDim2.new(1, 0, 0, NOTE_HEIGHT)
 		end)
 		cells[index] = { product = product, buy = buy, price = price, robux = nil, asking = false }
 	end

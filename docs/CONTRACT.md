@@ -267,7 +267,7 @@ M3부터는 그때 표를 늘린다.
 | KO 기록 | HumanoidRootPart Attribute `KOBySlot`(맞힌 원반의 `AttackSlot`, 강제 KO면 0), `KOBounces`(그 원반의 `Bounces`). `KO`와 같은 스텝에 서버가 쓰고 라운드 초기화 때 비운다 | A | M2 |
 | 결과 알림 | `MatchService.onRoundEnded(fn)`, `MatchService.onMatchEnded(fn)`. 서버 안에서만 쓰는 콜백 등록. 인자는 표 하나: 매치 이름, 모드, 봇전 여부, 이긴 팀(무승부 0), 점수, 참가자별 `{id, team, isBot, koBySlot, koBounces}`, 걸린 시간, 기권 여부. 보상, 과제, 연승, 리더보드, 분석 이벤트가 여기에 붙는다 | B | M2 |
 | 코인 지급 | 서버 함수 하나(`RewardService.grant(player, reason, base)`)로만 코인이 들어온다. 배수가 이 한 곳에서 걸린다 | 데이터 파트 | M4 |
-| 상품 칸 | `ReplicatedStorage.Shared.Defs.Products`: 키(`DoubleCoins`, `Vip`, `LimitedBundle`, `CoinsSmall`, `CoinsMedium`, `CoinsLarge`), 종류, id(2026-12-30에 여섯 개 모두 넣음), 만들 때의 가격. id가 0이면 버튼은 "준비 중" | 리드 | M4 |
+| 상품 칸 | `ReplicatedStorage.Shared.Defs.Products`: 키(`DoubleCoins`, `Vip`, `LimitedBundle`, `CoinsSmall`, `CoinsMedium`, `CoinsLarge`), 종류, id(2026-12-30에 여섯 개 모두 넣음), 만들 때의 가격, `icon`(Roblox에 붙인 아이콘의 그림 id. 0이면 상점이 작은 표시로 대신한다). id가 0이면 버튼은 "준비 중" | 리드 | M4 |
 | 보이는 자리 | 라운드 결과의 KO 이펙트 이름 한 줄, 승리 화면(승자 4초), 결과 창의 코인 내역 줄("코인 2배" 줄 포함), 로비의 상점 키오스크와 "오늘의 상점" 전광판 | C, B | M3 |
 | UI 부품 | 재화 표시, 가격표, 꾸미기 카드, 등급 색, "준비 중" 버튼 상태 | UI 파트 | M3 |
 
