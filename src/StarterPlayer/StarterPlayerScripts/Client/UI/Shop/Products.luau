@@ -1,6 +1,8 @@
 --!strict
 -- The coins and passes tab. A button wakes up by itself once its product has an id in Defs.Products.
+-- Price and picture come from the product on Roblox, so the shop never disagrees with the purchase window.
 
+local ContentProvider = game:GetService("ContentProvider")
 local MarketplaceService = game:GetService("MarketplaceService")
 
 local Kit = require(script.Parent.Parent:WaitForChild("Kit")) :: any
@@ -28,15 +30,8 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 		})
 		Kit.round(cell, Kit.RADIUS.Card)
 		local padding = Kit.pad(cell, 22, 22)
-		local top = Kit.group(cell, "Top", { Size = UDim2.new(1, 0, 0, 36) })
-		Kit.list(top, "X", 8, { HorizontalAlignment = Enum.HorizontalAlignment.Left })
-		local hasPicture = product.icon > 0
-		if not hasPicture then
-			Kit.icon(top, if product.kind == "Pass" then "Disc" else "Coin", { LayoutOrder = 1 })
-		end
-		local name = Kit.label(top, "Name", TEXT.Strong, {
-			LayoutOrder = 2,
-			Size = UDim2.new(1, if hasPicture then 0 else -36, 1, 0),
+		local name = Kit.label(cell, "Name", TEXT.Strong, {
+			Size = UDim2.new(1, 0, 0, 36),
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
 		})
@@ -50,19 +45,21 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 			TextYAlignment = Enum.TextYAlignment.Top,
 		})
 		note.Text = product.note
-		-- The product's own icon fills the free corner next to the price and the button.
-		if hasPicture then
-			local picture = Kit.make("ImageLabel", cell, {
-				Name = "Picture",
-				AnchorPoint = Vector2.new(0, 1),
-				Position = UDim2.fromScale(0, 1),
-				Size = UDim2.new(1, -BUTTON_WIDTH - 12, 1, -NOTE_TOP - NOTE_HEIGHT - 8),
-				BackgroundColor3 = COLOR.Picture,
-				Image = `rbxassetid://{product.icon}`,
-			})
-			Kit.square(picture)
-			Kit.round(picture, Kit.RADIUS.Card)
-		end
+		-- The product's own icon, next to the price and the button. A drawn one stands in until it is known.
+		local picture = Kit.make("ImageLabel", cell, {
+			Name = "Picture",
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, -BUTTON_WIDTH - 12, 1, -NOTE_TOP - NOTE_HEIGHT - 8),
+			BackgroundColor3 = COLOR.Picture,
+		})
+		Kit.square(picture)
+		Kit.round(picture, Kit.RADIUS.Card)
+		local standIn = Kit.icon(picture, if product.kind == "Pass" then "Disc" else "Coin", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromScale(0.45, 0.45),
+		})
 		local price = Kit.label(cell, "Price", TEXT.Small, {
 			AnchorPoint = Vector2.new(1, 1),
 			FontFace = Kit.FONT_SUB,
@@ -85,7 +82,15 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 			price.Size = UDim2.fromOffset(BUTTON_WIDTH, PRICE_HEIGHT)
 			note.Size = UDim2.new(1, 0, 0, NOTE_HEIGHT)
 		end)
-		cells[index] = { product = product, buy = buy, price = price, robux = nil, asking = false }
+		cells[index] = {
+			product = product,
+			buy = buy,
+			price = price,
+			picture = picture,
+			standIn = standIn,
+			robux = nil,
+			asking = false,
+		}
 	end
 
 	Kit.onLayout(frame, function(class)
@@ -111,6 +116,19 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 		cell.price.TextColor3 = if product.id > 0 then COLOR.Sub else COLOR.Faint
 	end
 
+	-- The drawn icon stays while the picture cannot be loaded (for example during moderation).
+	local function showIcon(cell: any, id: any)
+		if type(id) ~= "number" or id <= 0 then
+			return
+		end
+		cell.picture.Image = `rbxassetid://{id}`
+		ContentProvider:PreloadAsync({ cell.picture }, function(_, status)
+			if status == Enum.AssetFetchStatus.Success then
+				cell.standIn.Visible = false
+			end
+		end)
+	end
+
 	return {
 		frame = frame,
 		render = function(view: any, locked: boolean)
@@ -120,7 +138,7 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 				paintPrice(cell)
 			end
 		end,
-		-- Real prices of the products that exist. A failed request leaves the price empty and is tried next time.
+		-- Real prices and icons of the products that exist. A failed request leaves both empty and is tried next time.
 		loadPrices = function()
 			for _, cell in cells do
 				local product = cell.product
@@ -137,6 +155,7 @@ function Products.new(parent: Instance, onPrompt: (key: string) -> ())
 						if ok and type(info) == "table" and type(info.PriceInRobux) == "number" then
 							cell.robux = info.PriceInRobux
 							paintPrice(cell)
+							showIcon(cell, info.IconImageAssetId)
 						end
 					end)
 				end

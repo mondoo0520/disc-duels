@@ -36,6 +36,8 @@ local ROW = 46 -- height of the top row, raised to 44 px on touch screens
 local GAP = 10
 local QUEUE_WIDTH = 520
 local CANCEL_WIDTH = 116
+local STRIP_TRANSPARENCY = 0.05 -- signs and boards right behind a strip would mix with its text
+local QUEST_RIGHT: { [string]: number } = { tablet = 366, phone = 348 } -- kit units; the quest list shares the row there
 local OFFLINE_AFTER = 10 -- seconds without loaded data before the player is told
 local COIN_POP = 1.15 -- small enough to stay inside the purse, so the row does not move
 local FILL_KEY = Enum.KeyCode.DPadUp
@@ -59,7 +61,7 @@ local function buildStats(gui: Instance)
 	})
 	Kit.list(left, "X", GAP, { HorizontalAlignment = Enum.HorizontalAlignment.Left })
 
-	local level = Kit.panel(left, "Level", { LayoutOrder = 1 })
+	local level = Kit.panel(left, "Level", { LayoutOrder = 1, BackgroundTransparency = STRIP_TRANSPARENCY })
 	Kit.pad(level, 16)
 	Kit.list(level, "X", 10)
 	local levelLabel = Kit.label(level, "Label", TEXT.Body, {
@@ -72,7 +74,11 @@ local function buildStats(gui: Instance)
 	meter.frame.Size = UDim2.fromOffset(0, 16)
 	Kit.make("UIFlexItem", meter.frame, { FlexMode = Enum.UIFlexMode.Fill })
 
-	local purse = Kit.panel(left, "Purse", { LayoutOrder = 2, AutomaticSize = Enum.AutomaticSize.X })
+	local purse = Kit.panel(left, "Purse", {
+		LayoutOrder = 2,
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundTransparency = STRIP_TRANSPARENCY,
+	})
 	Kit.pad(purse, 16)
 	Kit.list(purse, "X", 0)
 	local least = Kit.make("UISizeConstraint", purse, {})
@@ -101,13 +107,18 @@ local function buildStats(gui: Instance)
 end
 
 local function buildQueue(gui: Instance)
-	local strip = Kit.panel(gui, "Queue", { Visible = false, AnchorPoint = Vector2.new(0.5, 0.5) })
+	local strip = Kit.panel(gui, "Queue", {
+		Visible = false,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = STRIP_TRANSPARENCY,
+	})
 	local label = Kit.label(strip, "Label", TEXT.Body, {
 		Position = UDim2.fromOffset(18, 0),
 		Size = UDim2.new(1, -CANCEL_WIDTH - 26, 1, 0),
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextWrapped = true, -- two smaller lines where the top bar leaves little room
 	})
+	Kit.fit(label, Kit.textSize(TEXT.Body))
 	local cancel = Kit.newButton(strip, "Cancel", "취소", "Second")
 	cancel.button.AnchorPoint = Vector2.new(1, 0)
 	cancel.button.Position = UDim2.fromScale(1, 0)
@@ -115,13 +126,21 @@ local function buildQueue(gui: Instance)
 	return { frame = strip, label = label, cancel = cancel }
 end
 
-local function buildAsk(gui: Instance)
-	local strip = Kit.panel(gui, "BotOffer", { Visible = false })
+local function buildAsk(gui: ScreenGui)
+	local strip = Kit.panel(gui, "BotOffer", { Visible = false, BackgroundTransparency = STRIP_TRANSPARENCY })
 	Kit.place(strip, {
 		pc = { 0.5, 0, 0, 6, 700, 68 },
 		tablet = { 0.5, 0, 0, 6, 525, 56 },
 		phone = { 0.5, 0, 0, 2, 390, 50 },
 	})
+	-- After Kit.place, so this wins: centered, or beside the quest list when the screen is narrow.
+	local function placeAsk()
+		local least = (QUEST_RIGHT[Kit.device()] or 0) + strip.Size.X.Offset / 2
+		local middle = gui.AbsoluteSize.X / Kit.scale() / 2
+		strip.Position = UDim2.fromOffset(math.max(middle, least), strip.Position.Y.Offset)
+	end
+	Kit.onLayout(strip, placeAsk)
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeAsk)
 	Kit.pad(strip, 16)
 	Kit.list(strip, "X", 10)
 	local label = Kit.label(strip, "Label", TEXT.Body, {
@@ -239,18 +258,19 @@ function LobbyHud.draw(refs: any, view: View)
 end
 
 -- Text of the waiting strip, or "" when the pad is not collecting people.
+-- The number comes early: a narrow strip cuts the end off.
 function LobbyHud.queueText(pad: Instance, waited: number): string
 	local state, label = PadInfo.state(pad), PadInfo.label(pad)
 	if state == "Starting" then
 		local seconds = PadInfo.seconds(pad)
 		return if seconds and seconds > 0
-			then string.format("곧 시작 · %s · %d", label, seconds)
+			then string.format("%d초 뒤 시작 · %s", seconds, label)
 			else "곧 시작 · " .. label
 	elseif state == "Waiting" then
 		local people, slots = PadInfo.people(pad)
 		local mode = if slots > 2 then string.format("%s %d/%d", label, people, slots) else label
 		local seconds = math.floor(waited)
-		return string.format("상대 찾는 중 · %s · %d:%02d", mode, seconds // 60, seconds % 60)
+		return string.format("상대 찾는 중 %d:%02d · %s", seconds // 60, seconds % 60, mode)
 	elseif state == "Busy" then
 		return "자리 나는 중 · " .. label
 	end

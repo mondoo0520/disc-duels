@@ -3,6 +3,7 @@
 -- Text and boxes use Scale only: a billboard sized in studs changes its pixel size with the distance.
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local PadInfo = require(script:WaitForChild("PadInfo")) :: any
@@ -13,6 +14,7 @@ local COLOR = Kit.COLOR
 local POLL = 0.2
 local NOTE_DISTANCE = 60 -- farther away the last line is too small to read
 local MAX_DISTANCE = 250 -- not drawn from the arenas
+local FULL_SIZE_AT = 24 -- studs: closer than this a sign stops growing on the screen
 local MIN_PIXELS = Vector2.new(40, 30) -- added to the size in studs, keeps far signs readable on a phone
 type Look = {
 	size: Vector2,
@@ -41,9 +43,10 @@ local LOOK: { [string]: Look } = {
 
 local PadSigns = {}
 
-local function signSize(look: Look, height: number): UDim2
+-- `share` shrinks the part in studs, so a close sign keeps the pixels it had at FULL_SIZE_AT.
+local function signSize(look: Look, height: number, share: number): UDim2
 	local pixels = look.minPixels or MIN_PIXELS
-	return UDim2.new(look.size.X, pixels.X, height, pixels.Y)
+	return UDim2.new(look.size.X * share, pixels.X, height * share, pixels.Y)
 end
 
 local function line(parent: Instance, name: string, y: number, height: number, color: Color3): TextLabel
@@ -64,7 +67,6 @@ function PadSigns.build(parent: Instance, pad: Model, sign: BasePart)
 	gui.Active = false
 	gui.LightInfluence = 0
 	gui.MaxDistance = MAX_DISTANCE
-	gui.Size = signSize(look, look.size.Y)
 	gui.SizeOffset = Vector2.new(0, 0.5) -- grows upward, away from the gate
 	gui.StudsOffsetWorldSpace = Vector3.new(0, -look.drop, look.forward or 0)
 	gui.Adornee = sign
@@ -97,7 +99,18 @@ function PadSigns.build(parent: Instance, pad: Model, sign: BasePart)
 		note = note,
 		detail = detail,
 		shownNear = nil :: boolean?,
+		height = look.size.Y,
+		share = 0,
 	}
+end
+
+function PadSigns.resize(view: any, eye: Vector3)
+	local at = view.sign.Position + view.gui.StudsOffsetWorldSpace
+	local share = math.min(1, (at - eye).Magnitude / FULL_SIZE_AT)
+	if share ~= view.share then
+		view.share = share
+		view.gui.Size = signSize(view.look, view.height, share)
+	end
 end
 
 -- `near`: the last line can be read. The other lines take its place when it is hidden.
@@ -118,7 +131,8 @@ function PadSigns.draw(view: any, near: boolean)
 	if view.shownNear ~= near then
 		view.shownNear = near
 		local look: Look = view.look
-		view.gui.Size = signSize(look, if near then look.size.Y else look.farHeight or look.size.Y)
+		view.height = if near then look.size.Y else look.farHeight or look.size.Y
+		view.gui.Size = signSize(look, view.height, view.share)
 		view.note.Visible = near
 		view.title.Size = UDim2.fromScale(0.92, if near then 0.42 elseif single then 0.8 else 0.5)
 		view.title.Position = UDim2.fromScale(0.5, if single then 0.1 else 0.05)
@@ -165,6 +179,14 @@ function PadSigns.start()
 		task.spawn(add, pad)
 	end
 
+	RunService.RenderStepped:Connect(function()
+		local camera = Workspace.CurrentCamera
+		if camera and not Arena.current() then
+			for _, view in views do
+				PadSigns.resize(view, camera.CFrame.Position)
+			end
+		end
+	end)
 	while true do
 		local camera = Workspace.CurrentCamera
 		if camera and not Arena.current() then

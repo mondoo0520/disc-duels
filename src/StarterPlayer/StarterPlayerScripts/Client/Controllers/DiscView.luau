@@ -31,6 +31,12 @@ local HALO_HEIGHT = 0.08
 local HALO_SCALE = 1.3
 local THREAT_HALO_SCALE = 1.9
 local MAX_HALO = 6 -- studs, keeps a far halo from hiding the arena
+-- Close to the camera a disc would cover the fight. The trail decoration fades first, then the disc itself.
+-- The core trail never fades: it is the path to read.
+local DECOR_NEAR, DECOR_FAR = 6, 12 -- studs from the camera: fully faded .. not faded
+local DECOR_FADE = 0.9
+local DISC_NEAR, DISC_FAR = 3, 7
+local DISC_FADE = 0.7
 -- Flight speed relative to Config.DiscSpeed where trail levels 2 and 3 start (about 1 and 3 parries).
 local LEVEL_SPEEDS = { 1.1, 1.45 }
 local LEVEL_WIDTH = { 1, 1.45, 2 }
@@ -43,12 +49,13 @@ local STOP_SAFE_DISTANCE = 35 -- an enemy attack closer to me than this is never
 local REPEAT_TIME = 0.5 -- a rolled back prediction may count the same event again within this
 
 -- Winner showcase: the disc circles over the head of the winner, tilted to show its face.
-local SHOW_SCALE = 1.3
+local SHOW_SCALE = 1
 local SHOW_RADIUS = 2.4
 local SHOW_HEIGHT = 3.6
 local SHOW_TURN = 3.6 -- radians per second
 local SHOW_TILT = CFrame.Angles(math.rad(35), 0, 0)
-local SHOW_LEVEL = 2
+local SHOW_LEVEL = 1
+local SHOW_DECOR = 0.45 -- the slow circle packs the particles together
 
 local FLAT = CFrame.Angles(0, 0, math.rad(90)) -- cylinder axis is X, stand it up
 local IN_HAND = CFrame.new(0.2, -0.5, 0) * FLAT:Inverse()
@@ -70,6 +77,8 @@ type View = {
 	level: number,
 	scale: number,
 	trailing: boolean,
+	decorFade: number,
+	discFade: number,
 	skin: any, -- disc cosmetic
 	lastDir: Vector3?, -- flight direction of the last frame
 	stopAt: Vector3,
@@ -157,6 +166,8 @@ local function createView(disc: BasePart): View
 		level = 1,
 		scale = 1,
 		trailing = false,
+		decorFade = 0,
+		discFade = 0,
 		skin = nil,
 		lastDir = nil,
 		stopAt = Vector3.zero,
@@ -244,6 +255,7 @@ local function applyCosmetics(match: Folder, disc: BasePart, view: View)
 		end
 		local decor = TrailStyles.build(trailItem.look, view.rim, Config.TrailTime)
 		decor.setEnabled(view.trail.Enabled)
+		decor.setFade(view.decorFade)
 		view.decor = decor
 		view.shown = false
 	end
@@ -305,7 +317,7 @@ local function applyLook(view: View, state: string, friendly: boolean, threat: b
 		then NumberSequence.new(width, 0)
 		else NumberSequence.new(width * 1.4, width)
 	if view.decor then
-		view.decor.setLook(color, level)
+		view.decor.setLook(color, level, if state == "Showcase" then SHOW_DECOR else 1)
 	end
 end
 
@@ -375,6 +387,34 @@ local function placeHalo(view: View, position: Vector3)
 	view.halo.CFrame = CFrame.new(position) * FLAT
 end
 
+-- 0 at `far` and beyond, 1 at `near` and closer.
+local function closeness(distance: number, near: number, far: number): number
+	return math.clamp((far - distance) / (far - near), 0, 1)
+end
+
+local function fadeNear(view: View, position: Vector3, dt: number)
+	local camera = Workspace.CurrentCamera
+	local distance = if camera then (camera.CFrame.Position - position).Magnitude else math.huge
+	-- The decoration stays where it was shed, so it comes back only when the close part is gone.
+	local back = dt / (Config.TrailTime * 2)
+	local decorFade = math.max(closeness(distance, DECOR_NEAR, DECOR_FAR) * DECOR_FADE, view.decorFade - back)
+	if decorFade ~= view.decorFade then
+		view.decorFade = decorFade
+		if view.decor then
+			view.decor.setFade(decorFade)
+		end
+	end
+	local discFade = closeness(distance, DISC_NEAR, DISC_FAR) * DISC_FADE
+	if discFade ~= view.discFade then
+		view.discFade = discFade
+		view.rim.LocalTransparencyModifier = discFade
+		view.halo.LocalTransparencyModifier = discFade
+		for _, piece in view.pieces do
+			piece.part.LocalTransparencyModifier = discFade
+		end
+	end
+end
+
 local function isThreat(match: Folder, myRoot: BasePart?, disc: BasePart): boolean
 	if not myRoot or match:GetAttribute("Phase") ~= "Round" or myRoot:GetAttribute("KO") == true then
 		return false
@@ -396,7 +436,14 @@ local function isThreat(match: Folder, myRoot: BasePart?, disc: BasePart): boole
 	return Threat.passes(disc.Position, dir, myRoot.Position, reach, THREAT_RADIUS)
 end
 
-local function updateView(match: Folder, mySlot: number, myRoot: BasePart?, disc: BasePart, view: View): boolean
+local function updateView(
+	match: Folder,
+	mySlot: number,
+	myRoot: BasePart?,
+	disc: BasePart,
+	view: View,
+	dt: number
+): boolean
 	applyCosmetics(match, disc, view)
 
 	local now = os.clock()
@@ -446,6 +493,8 @@ local function updateView(match: Folder, mySlot: number, myRoot: BasePart?, disc
 		if look == "Flying" then
 			placeHalo(view, target.Position)
 		end
+		-- In the hand and over the winner the disc is meant to be looked at.
+		fadeNear(view, if flying then target.Position else Vector3.one * math.huge, dt)
 		if trailing and (not view.trailing or jumped) then
 			view.trail:Clear()
 			if view.decor then
@@ -521,7 +570,7 @@ local function updateOutline(myRoot: BasePart?, threatened: boolean)
 	highlight.Enabled = true
 end
 
-local function update()
+local function update(dt: number)
 	local match, mySlot = Arena.current()
 	if match ~= currentMatch then
 		clear()
@@ -541,7 +590,7 @@ local function update()
 	local threatened = false
 	for disc, view in views do
 		if disc:IsDescendantOf(match) then
-			if updateView(match, mySlot, myRoot, disc, view) then
+			if updateView(match, mySlot, myRoot, disc, view, dt) then
 				threatened = true
 			end
 		else

@@ -14,7 +14,7 @@ local COVER_TRANSPARENCY = 0.28
 local NAMES = { Disc = "원반", Parry = "받아치기", Dash = "대시" }
 local MOUSE_KEYS = { Disc = "클릭", Parry = "F", Dash = "Q" }
 local PAD_KEYS = { Disc = Enum.KeyCode.ButtonR2, Parry = Enum.KeyCode.ButtonL2, Dash = Enum.KeyCode.ButtonB }
-local DISC_OUT = "나가 있음"
+local DISC_OUT = "날아가는 중"
 
 export type AbilityView = {
 	kind: string,

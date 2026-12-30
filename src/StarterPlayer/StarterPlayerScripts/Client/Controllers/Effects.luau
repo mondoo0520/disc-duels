@@ -22,6 +22,7 @@ local PARRY_RING_TIME = 0.25
 local KO_RING_TIME = 0.4
 local KO_SCREEN_HEIGHT = 0.2 -- burst size as a share of the screen height
 local KO_MIN_SIZE = 9 -- studs, so a close KO is still bigger than the character
+local KO_MAX_SHARE = 0.35 -- of the screen height: my own KO bursts right in front of the camera
 local KO_MAX_SIZE = 24
 local RING_COUNT = 8
 local FLASH_COUNT = 6
@@ -526,6 +527,7 @@ function Effects.koBurst(position: Vector3, id: any, color: Color3, gain: number
 		local distance = (camera.CFrame.Position - position).Magnitude
 		local viewHeight = 2 * distance * math.tan(math.rad(camera.FieldOfView) / 2)
 		size = math.clamp(viewHeight * KO_SCREEN_HEIGHT, KO_MIN_SIZE, KO_MAX_SIZE)
+		size = math.min(size, viewHeight * KO_MAX_SHARE)
 	end
 	fire(koPool(id), position, color, size / KoStyles.BaseSize)
 	playRing(position, size * 0.6, color, KO_RING_TIME, false)

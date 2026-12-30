@@ -23,12 +23,16 @@ local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForC
 
 local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
-local NOTICE_TIME = 2
+local NOTICE_TIME = 2.5
+local ROUND_NOTICE_TIME = 1.5 -- round notices stay through the countdown and this long after it
 local SCORE_DELAY = 0.5 -- the strip changes this long after the result word appears
 local POLL = 0.1 -- faces, KO marks and the ally marker
 local LEAVE_KEY = Enum.KeyCode.X -- the mouse is locked in practice, so the button also has a key
 local LEAVE_PAD = Enum.KeyCode.DPadDown
 local SUDDEN_NOTE = "원반이 더 빨라지고 더 많이 튕긴다"
+local RULE_NOTE = string.format("원반으로 맞혀요 · %d점 먼저 따면 승리", Config.WinScore)
+local CLOCK_NOTE = "가운데 숫자가 0이 되면 서든데스"
+local LOST_NOTE = "원반에 맞으면 아웃! 받아치거나 대시로 피해요"
 
 -- What is on screen. Reused every frame; `draw` writes only what changed.
 export type View = {
@@ -332,9 +336,9 @@ local function numberAttribute(inst: Instance, name: string): number
 	return if type(value) == "number" then value else 0
 end
 
-local function setNotice(text: string)
+local function setNotice(text: string, seconds: number?)
 	view.notice = text
-	noticeUntil = os.clock() + NOTICE_TIME
+	noticeUntil = os.clock() + (seconds or NOTICE_TIME)
 end
 
 -- The round result word is up: the fight controls are hidden.
@@ -459,16 +463,15 @@ local function readRound(match: Folder, id: number, mine: number, theirs: number
 		startMine, startTheirs = mine, theirs
 		koItem = nil
 		wasSudden = false
+		local hold = math.max(0, untilLive) + ROUND_NOTICE_TIME
 		if view.practice then
 			view.notice = ""
 		elseif mine == Config.WinScore - 1 or theirs == Config.WinScore - 1 then
-			setNotice("매치 포인트")
-		elseif mine + theirs == 0 and untilLive > 0 then
-			local arena = Arena.model(match)
-			local name = arena and arena:GetAttribute("DisplayName")
-			if type(name) == "string" then
-				setNotice(name)
-			end
+			setNotice("매치 포인트", hold)
+		elseif mine + theirs == 0 then
+			setNotice(RULE_NOTE, hold)
+		elseif mine + theirs == 1 then
+			setNotice(CLOCK_NOTE, hold)
 		end
 	end
 	if untilLive > 0 then
@@ -501,6 +504,9 @@ local function readRoundEnd(match: Folder, slot: number, myTeam: number, mine: n
 	if not endedRound then
 		endedRound = id
 		endedAt = now
+		if theirs == 1 and startTheirs == 0 then
+			setNotice(LOST_NOTE)
+		end
 	end
 	if endedRound ~= id then
 		return -- the new round is already announced, only the phase is late

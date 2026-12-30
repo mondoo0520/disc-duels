@@ -389,6 +389,28 @@ local function readWinner(match: Folder, slot: number): Winner
 	}
 end
 
+-- The name tag over the head lies on the score, and the winner card says the name anyway.
+local untagged: { [Humanoid]: Enum.HumanoidDisplayDistanceType } = {}
+
+local function hideNameTags(match: Folder)
+	for slot = 1, MatchState.MAX_SLOTS do
+		local root: BasePart? = MatchState.getRoot(MatchState.idOf(match, slot))
+		local character = root and root.Parent
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid and not untagged[humanoid] then
+			untagged[humanoid] = humanoid.DisplayDistanceType
+			humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		end
+	end
+end
+
+local function showNameTags()
+	for humanoid, before in untagged do
+		humanoid.DisplayDistanceType = before
+	end
+	table.clear(untagged)
+end
+
 local started = false
 local shownMatch: Folder? = nil
 local startedAt = 0 -- server clock
@@ -404,6 +426,7 @@ local function close(refs: any)
 	shownMatch = nil
 	panelOpen = false
 	payload = nil -- the match name stays the same in a rematch
+	showNameTags()
 	if Kit.holdsSelection(refs.gui) then
 		GuiService.SelectedObject = nil
 	end
@@ -425,6 +448,7 @@ local function open(refs: any, match: Folder, slot: number)
 	refs.panel.holder.Visible = false
 	refs.back.Enabled = false
 	refs.gui.Enabled = true
+	hideNameTags(match)
 	GuiService.TouchControlsEnabled = false -- nobody walks here, and the stick would lie under the winner card
 	Kit.popIn(refs.title)
 end

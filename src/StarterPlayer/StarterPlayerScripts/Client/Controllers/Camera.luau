@@ -28,6 +28,9 @@ local HOME_RADIUS = 12 -- same as Config.ExitRadius
 local CAST_RADIUS = 0.5
 local CAST_SKIN = 0.05
 local RECOVER_RATE = 8 -- how fast the camera backs off again after a wall pushed it in
+-- A wall can push the camera onto my own back. The body turns see-through before it covers the arena.
+local BODY_NEAR, BODY_FAR = 4, 8.5 -- studs from the camera to the pivot: fully faded .. solid
+local BODY_FADE = 0.65
 
 -- Result stage: the winner stands at 30% of the screen width, the result panel covers the right side.
 local SHOW_X = -0.4 -- screen position of the winner, -1 left edge .. 1 right edge
@@ -93,6 +96,7 @@ local showTime = 0
 -- Characters in front of the winner, invisible on this screen until the result stage ends. Key: slot.
 type Blocker = { character: Instance, parts: { any } }
 local blockers: { [number]: Blocker } = {}
+local ownBody: Blocker? = nil -- my character while it is faded
 
 local wallParams = RaycastParams.new()
 wallParams.FilterType = Enum.RaycastFilterType.Include
@@ -360,6 +364,33 @@ local function setFaded(blocker: Blocker, value: number)
 	end
 end
 
+local function newBlocker(character: Instance): Blocker
+	local parts = {}
+	for _, item in character:GetDescendants() do
+		if item:IsA("BasePart") or item:IsA("Decal") then
+			table.insert(parts, item)
+		end
+	end
+	return { character = character, parts = parts }
+end
+
+-- 0 is solid. A knocked out character belongs to Effects, which hides it.
+local function fadeOwnBody(value: number)
+	local root = Arena.localRoot()
+	local character = root and root.Parent
+	if value > 0 and root and character and root:GetAttribute("KO") ~= true then
+		local body = ownBody
+		if not body or body.character ~= character then
+			body = newBlocker(character)
+			ownBody = body
+		end
+		setFaded(body :: Blocker, value) -- every frame: the default camera may reset it
+	elseif ownBody then
+		setFaded(ownBody, 0)
+		ownBody = nil
+	end
+end
+
 local function revealBlockers()
 	for slot, blocker in blockers do
 		blockers[slot] = nil
@@ -379,13 +410,7 @@ local function hideBlockers(match: Folder, shown: number, view: CFrame, target: 
 			blocker = nil
 		end
 		if not blocker and root and character and Camera.covers(view, target, root.Position) then
-			local parts = {}
-			for _, item in character:GetDescendants() do
-				if item:IsA("BasePart") or item:IsA("Decal") then
-					table.insert(parts, item)
-				end
-			end
-			blocker = { character = character, parts = parts }
+			blocker = newBlocker(character)
 			blockers[slot] = blocker
 		end
 		if blocker then
@@ -508,12 +533,14 @@ local function step(dt: number)
 	end
 	if not camera or camera.CameraType ~= Enum.CameraType.Custom or weight <= 0 then
 		pull = 0
+		fadeOwnBody(0)
 		return
 	end
 
 	local result = resultView(match, slot, camera, dt)
 	if result then
 		pull = 0
+		fadeOwnBody(0)
 		apply(camera, result)
 		return
 	end
@@ -525,7 +552,9 @@ local function step(dt: number)
 	end
 	local pivot, distance, allowed = Camera.shoulder(base, focus, weight, castArena)
 	pull = math.max(distance - allowed, pull * math.exp(-RECOVER_RATE * dt))
-	apply(camera, base.Rotation + (pivot - base.LookVector * math.max(0, distance - pull)))
+	local behind = math.max(0, distance - pull)
+	fadeOwnBody(math.clamp((BODY_FAR - behind) / (BODY_FAR - BODY_NEAR), 0, 1) * BODY_FADE * weight)
+	apply(camera, base.Rotation + (pivot - base.LookVector * behind))
 end
 
 function Camera.start()

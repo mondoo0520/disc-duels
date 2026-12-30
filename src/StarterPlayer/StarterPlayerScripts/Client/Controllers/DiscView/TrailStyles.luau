@@ -9,7 +9,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")) :: any
 
 export type Decor = {
-	setLook: (color: Color3, level: number) -> (),
+	setLook: (color: Color3, level: number, scale: number?) -> (), -- `scale` shrinks the particles
+	setFade: (value: number) -> (), -- 0 as designed, 1 invisible
 	setEnabled: (enabled: boolean) -> (),
 	clear: () -> (),
 	destroy: () -> (),
@@ -59,9 +60,32 @@ local function newEmitter(parent: Instance, props: { [string]: any }): ParticleE
 	return emitter
 end
 
+local function scaled(sequence: NumberSequence, factor: number): NumberSequence
+	local points = {}
+	for index, point in sequence.Keypoints do
+		points[index] = NumberSequenceKeypoint.new(point.Time, point.Value * factor, point.Envelope * factor)
+	end
+	return NumberSequence.new(points)
+end
+
+-- `setLook` writes the full size every time, so the scale never adds up.
 local function decorOf(parts: { any }, setLook: (color: Color3, level: number) -> ()): Decor
 	return {
-		setLook = setLook,
+		setLook = function(color, level, scale)
+			setLook(color, level)
+			if scale and scale ~= 1 then
+				for _, part in parts do
+					if part:IsA("ParticleEmitter") then
+						part.Size = scaled(part.Size, scale)
+					end
+				end
+			end
+		end,
+		setFade = function(value)
+			for _, part in parts do
+				part.LocalTransparencyModifier = value
+			end
+		end,
 		setEnabled = function(enabled)
 			for _, part in parts do
 				part.Enabled = enabled
@@ -348,7 +372,7 @@ function STYLES.Eclipse(look, host, lifetime)
 	return decorOf({ first, second, crown, dark }, function(color, level)
 		first.Color = ColorSequence.new(own(look, 2, color))
 		second.Color = ColorSequence.new(own(look, 1, color))
-		local size = 1.7 + 0.25 * level
+		local size = 1.2 + 0.2 * level
 		crown.Color = ColorSequence.new(own(look, 1, color), own(look, 2, color))
 		crown.Size = NumberSequence.new(size, 0)
 		dark.Color = ColorSequence.new(NIGHT)
