@@ -48,10 +48,11 @@ local CATCH_UP = 0.07
 local STOP_SAFE_DISTANCE = 35 -- an enemy attack closer to me than this is never held back
 local REPEAT_TIME = 0.5 -- a rolled back prediction may count the same event again within this
 
--- Winner showcase: the disc circles over the head of the winner, tilted to show its face.
+-- Winner showcase: the disc circles around the winner, tilted to show its face. Over the head it ran
+-- behind the result word and the score.
 local SHOW_SCALE = 1
-local SHOW_RADIUS = 2.4
-local SHOW_HEIGHT = 3.6
+local SHOW_RADIUS = 3.2
+local SHOW_HEIGHT = 0.4
 local SHOW_TURN = 3.6 -- radians per second
 local SHOW_TILT = CFrame.Angles(math.rad(35), 0, 0)
 local SHOW_LEVEL = 1

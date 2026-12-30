@@ -138,7 +138,7 @@ function Hud.build(parent: Instance)
 	local gui = Kit.newScreen("Hud", 10)
 	local strip = buildStrip(gui)
 
-	local notice = Kit.label(gui, "Notice", TEXT.Body, { Visible = false })
+	local notice = Kit.label(gui, "Notice", TEXT.Strong, { Visible = false })
 	Kit.edge(notice)
 	Kit.place(notice, {
 		pc = { 0.5, 0, 0, 104, 600, 44 },

@@ -31,6 +31,7 @@ local RECOVER_RATE = 8 -- how fast the camera backs off again after a wall pushe
 -- A wall can push the camera onto my own back. The body turns see-through before it covers the arena.
 local BODY_NEAR, BODY_FAR = 4, 8.5 -- studs from the camera to the pivot: fully faded .. solid
 local BODY_FADE = 0.65
+local SQUEEZE_SIDE = 0.6 -- share of the shoulder shift given up when fully pushed in, so my body stays on screen
 
 -- Result stage: the winner stands at 30% of the screen width, the result panel covers the right side.
 local SHOW_X = -0.4 -- screen position of the winner, -1 left edge .. 1 right edge
@@ -40,8 +41,8 @@ local SHOW_BLEND = 0.6 -- seconds from the fight view to the winner
 local SHOW_TURNS = { 0, 35, -35, 70, -70, 110, -110, 150, -150, 180 } -- degrees around the winner, front first
 local SHOW_CLEAR = 0.98 -- share of the distance that counts as an open view
 local SHOW_USABLE = 0.6 -- a view pushed in further than this is only taken when nothing better exists
--- Bodies as boxes around the root, in studs. The winner's box includes the disc over the head.
-local SHOWN_HALF, SHOWN_LOW, SHOWN_HIGH = 1.6, -2.9, 4.4
+-- Bodies as boxes around the root, in studs.
+local SHOWN_HALF, SHOWN_LOW, SHOWN_HIGH = 1.6, -2.9, 2.9
 local BODY_HALF, BODY_LOW, BODY_HIGH = 1.8, -3, 2.6
 -- Share of the screen height the body fills, and how far above the middle it stands (-1..1).
 local SHOW_WIDE = { fill = 0.48, lift = 0 }
@@ -553,7 +554,12 @@ local function step(dt: number)
 	local pivot, distance, allowed = Camera.shoulder(base, focus, weight, castArena)
 	pull = math.max(distance - allowed, pull * math.exp(-RECOVER_RATE * dt))
 	local behind = math.max(0, distance - pull)
-	fadeOwnBody(math.clamp((BODY_FAR - behind) / (BODY_FAR - BODY_NEAR), 0, 1) * BODY_FADE * weight)
+	local squeeze = math.clamp((BODY_FAR - behind) / (BODY_FAR - BODY_NEAR), 0, 1) * weight
+	fadeOwnBody(squeeze * BODY_FADE)
+	if squeeze > 0 then
+		pivot -= base.RightVector * ((pivot - focus):Dot(base.RightVector) * SQUEEZE_SIDE * squeeze)
+		behind = castArena(pivot, -base.LookVector * behind)
+	end
 	apply(camera, base.Rotation + (pivot - base.LookVector * behind))
 end
 
