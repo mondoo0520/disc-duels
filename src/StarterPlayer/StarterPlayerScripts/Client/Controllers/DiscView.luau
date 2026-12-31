@@ -31,6 +31,10 @@ local HALO_HEIGHT = 0.08
 local HALO_SCALE = 1.3
 local THREAT_HALO_SCALE = 1.9
 local MAX_HALO = 6 -- studs, keeps a far halo from hiding the arena
+-- A colored spot on the floor right below a flying disc: it tells how high the disc is and where it comes down.
+local SPOT_SIZE = 2.8
+local SPOT_REACH = 60
+local SPOT_TRANSPARENCY = 0.4
 -- Close to the camera a disc would cover the fight. The trail decoration fades first, then the disc itself.
 -- The core trail never fades: it is the path to read.
 local DECOR_NEAR, DECOR_FAR = 6, 12 -- studs from the camera: fully faded .. not faded
@@ -66,6 +70,7 @@ type Event = { seq: number, shown: number, shownAt: number }
 type View = {
 	rim: Part,
 	halo: Part,
+	spot: Part,
 	trail: Trail,
 	pieces: { DiscPatterns.Piece },
 	decor: TrailStyles.Decor?,
@@ -98,7 +103,7 @@ local views: { [BasePart]: View } = {}
 local currentMatch: Folder? = nil
 local lastScan = -math.huge
 local outline: Highlight? = nil
-local wallParams: RaycastParams? = nil
+local solidParams: RaycastParams? = nil
 
 local function numberAttribute(inst: Instance, name: string): number
 	local value = inst:GetAttribute(name)
@@ -130,6 +135,12 @@ local function createView(disc: BasePart): View
 	halo.Name = "DiscHalo"
 	halo.Material = Enum.Material.Neon
 
+	local spot = DiscPatterns.newPart(Enum.PartType.Cylinder)
+	spot.Name = "DiscSpot"
+	spot.Material = Enum.Material.Neon
+	spot.Size = Vector3.new(0.05, SPOT_SIZE, SPOT_SIZE)
+	spot.Transparency = 1
+
 	-- Vertical pair on the spin axis, so the ribbon keeps its width when the disc turns at a wall.
 	local top = Instance.new("Attachment")
 	top.Position = Vector3.new(TRAIL_HALF_WIDTH, 0, 0)
@@ -152,9 +163,11 @@ local function createView(disc: BasePart): View
 	local folder = Effects.getFolder()
 	rim.Parent = folder
 	halo.Parent = folder
+	spot.Parent = folder
 	return {
 		rim = rim,
 		halo = halo,
+		spot = spot,
 		trail = trail,
 		pieces = {},
 		decor = nil,
@@ -192,6 +205,7 @@ local function destroyView(disc: BasePart)
 			view.decor.destroy()
 		end
 		view.halo:Destroy()
+		view.spot:Destroy()
 		view.rim:Destroy()
 	end
 end
@@ -204,7 +218,7 @@ local function clear()
 		outline:Destroy()
 		outline = nil
 	end
-	wallParams = nil
+	solidParams = nil
 end
 
 local function scan(match: Folder)
@@ -216,15 +230,13 @@ local function scan(match: Folder)
 			end
 		end
 	end
-	if not wallParams then
-		local arenas = Workspace:FindFirstChild("Arenas")
-		local arena = arenas and arenas:FindFirstChild(match.Name)
-		local walls = arena and arena:FindFirstChild("Walls")
-		if walls then
+	if not solidParams then
+		local arena = Arena.model(match)
+		if arena then
 			local params = RaycastParams.new()
 			params.FilterType = Enum.RaycastFilterType.Include
-			params.FilterDescendantsInstances = { walls }
-			wallParams = params
+			params.FilterDescendantsInstances = { arena }
+			solidParams = params
 		end
 	end
 end
@@ -309,6 +321,8 @@ local function applyLook(view: View, state: string, friendly: boolean, threat: b
 	end
 	view.halo.Color = neon
 	view.halo.Transparency = if state ~= "Flying" then 1 elseif threat then 0.45 else 0.7
+	view.spot.Color = neon
+	view.spot.Transparency = if state == "Flying" then SPOT_TRANSPARENCY else 1
 
 	local width = LEVEL_WIDTH[level]
 	view.trail.Color = ColorSequence.new(color)
@@ -372,7 +386,18 @@ local function stopView(view: View, position: Vector3, duration: number, now: nu
 	view.stopEnd = now + duration
 end
 
-local function placeHalo(view: View, position: Vector3)
+local function placeSpot(view: View, position: Vector3)
+	local hit = if solidParams
+		then Workspace:Raycast(position, Vector3.new(0, -SPOT_REACH, 0), solidParams)
+		else nil
+	-- Without a floor below it hides inside the disc.
+	view.spot.CFrame = if hit
+		then CFrame.lookAlong(hit.Position + hit.Normal * 0.05, hit.Normal) * CFrame.Angles(0, math.rad(90), 0)
+		else CFrame.new(position) * FLAT
+end
+
+local function placeHalo(view: View, at: CFrame)
+	local position = at.Position
 	local base = Config.DiscRadius * 2 * (if view.threat then THREAT_HALO_SCALE else HALO_SCALE)
 	local camera = Workspace.CurrentCamera
 	if camera then
@@ -385,7 +410,7 @@ local function placeHalo(view: View, position: Vector3)
 	if math.abs(view.halo.Size.Y - base) > 0.1 then
 		view.halo.Size = Vector3.new(HALO_HEIGHT, base, base)
 	end
-	view.halo.CFrame = CFrame.new(position) * FLAT
+	view.halo.CFrame = at * FLAT
 end
 
 -- 0 at `far` and beyond, 1 at `near` and closer.
@@ -424,12 +449,12 @@ local function isThreat(match: Folder, myRoot: BasePart?, disc: BasePart): boole
 	if typeof(dir) ~= "Vector3" then
 		return false
 	end
-	local reach = Config.ArenaLength * 2
+	local reach = Config.ThreatReach
 	if not Threat.passes(disc.Position, dir, myRoot.Position, reach, THREAT_RADIUS) then
 		return false -- cheap test first, most discs stop here
 	end
-	if wallParams then
-		local hit = Workspace:Spherecast(disc.Position, Config.DiscRadius, dir * reach, wallParams)
+	if solidParams then
+		local hit = Workspace:Spherecast(disc.Position, Config.DiscRadius, dir * reach, solidParams)
 		if hit then
 			reach = hit.Distance
 		end
@@ -461,7 +486,10 @@ local function updateView(
 	local target: CFrame?
 	if flying then
 		local spinAt = if stopped then view.stopStart else now
-		target = CFrame.new(drawnPosition(view, disc.Position, now))
+		-- The disc lies in its path: it tilts when it climbs or dives.
+		local raw = disc:GetAttribute("Dir")
+		local path = if typeof(raw) == "Vector3" and raw.Magnitude > 1e-3 then raw else Vector3.zAxis
+		target = CFrame.lookAlong(drawnPosition(view, disc.Position, now), path)
 			* CFrame.Angles(0, (spinAt * SPIN_SPEED) % (2 * math.pi), 0)
 	elseif showcase then
 		target = showcaseCFrame(match, ownerSlot, now)
@@ -492,7 +520,8 @@ local function updateView(
 			piece.part.CFrame = target * (piece.offset.Rotation + piece.offset.Position * view.scale)
 		end
 		if look == "Flying" then
-			placeHalo(view, target.Position)
+			placeHalo(view, target)
+			placeSpot(view, target.Position)
 		end
 		-- In the hand and over the winner the disc is meant to be looked at.
 		fadeNear(view, if flying then target.Position else Vector3.one * math.huge, dt)

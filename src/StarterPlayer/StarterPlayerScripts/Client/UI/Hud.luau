@@ -450,7 +450,7 @@ function Hud.causeText(what: Ko, mySlot: number, won: boolean): string
 		return ""
 	end
 	local who = if (if won then what.bySlot else what.slot) == mySlot then "" else "팀원이 "
-	local bounced = if what.bounces > 0 then string.format("벽에 %d번 튕", what.bounces) else ""
+	local bounced = if what.bounces > 0 then string.format("%d번 튕", what.bounces) else ""
 	if won then
 		if what.parried then
 			return who .. (if bounced ~= "" then "받아친 원반을 " .. bounced .. "겨서 맞혔어요!" else "원반을 받아쳐서 맞혔어요!")

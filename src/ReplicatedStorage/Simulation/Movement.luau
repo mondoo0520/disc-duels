@@ -32,8 +32,9 @@ end
 
 local function updateFacing(match: Folder, slot: number, root: BasePart, aim: Vector3?)
 	if MatchState.canAct(match, root) then
-		if aim then
-			face(root, aim)
+		local look = if aim then DiscMath.flatUnit(aim) else nil -- the body stays upright, only the disc goes up and down
+		if look then
+			face(root, look)
 		end
 		return
 	end

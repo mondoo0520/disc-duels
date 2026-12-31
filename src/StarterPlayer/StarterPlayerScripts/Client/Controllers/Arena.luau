@@ -72,8 +72,7 @@ local function isLoaded(match: Folder): boolean
 		return false
 	end
 
-	local walls = arena:FindFirstChild("Walls")
-	if not walls or #walls:GetChildren() ~= match:GetAttribute("WallCount") then
+	if MatchState.countSolids(arena) ~= match:GetAttribute("SolidCount") then
 		return false
 	end
 

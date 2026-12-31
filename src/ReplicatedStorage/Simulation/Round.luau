@@ -51,8 +51,8 @@ end
 -- False when the match folder has no usable spawn for this slot.
 local function placeAtSpawn(match: Folder, slot: number, root: BasePart, humanoid: Humanoid): boolean
 	local spawnAt = match:GetAttribute(SPAWN_KEYS[slot])
-	local discY = match:GetAttribute("DiscY")
-	if typeof(spawnAt) ~= "Vector3" or type(discY) ~= "number" then
+	local floorY = match:GetAttribute("FloorY")
+	if typeof(spawnAt) ~= "Vector3" or type(floorY) ~= "number" then
 		return false
 	end
 	local face = match:GetAttribute(FACE_KEYS[slot])
@@ -60,7 +60,7 @@ local function placeAtSpawn(match: Folder, slot: number, root: BasePart, humanoi
 	if flat.Magnitude < 0.01 then
 		flat = Vector3.new(0, 0, -1)
 	end
-	placeOnFloor(root, humanoid, spawnAt.X, discY - Config.DiscHeight, spawnAt.Z, flat)
+	placeOnFloor(root, humanoid, spawnAt.X, floorY, spawnAt.Z, flat)
 	return true
 end
 

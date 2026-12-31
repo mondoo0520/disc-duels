@@ -68,8 +68,12 @@ check("reflect 45 degrees", near(DiscMath.reflect(diagonal, -east), Vector3.new(
 local shallow = Vector3.new(math.cos(0.3), 0, math.sin(0.3))
 check("reflect keeps the angle", near(DiscMath.reflect(shallow, -east), Vector3.new(-math.cos(0.3), 0, math.sin(0.3))))
 check("reflect on a slanted wall", near(DiscMath.reflect(east, Vector3.new(-1, 0, 1).Unit), Vector3.new(0, 0, 1)))
-local tilted = DiscMath.reflect(east, Vector3.new(-1, 0.4, 0).Unit)
-check("reflect stays horizontal", tilted.Y == 0 and math.abs(tilted.Magnitude - 1) < 1e-3, tilted)
+local down = Vector3.new(1, -1, 0).Unit
+check("reflect on the floor", near(DiscMath.reflect(down, Vector3.yAxis), Vector3.new(1, 1, 0).Unit))
+check("reflect on a ceiling", near(DiscMath.reflect(-down, -Vector3.yAxis), Vector3.new(-1, -1, 0).Unit))
+check("reflect on a ramp sends it up", near(DiscMath.reflect(east, Vector3.new(-1, 1, 0).Unit), Vector3.yAxis))
+check("reflect leaves a disc alone that moves away", DiscMath.reflect(down, Vector3.new(1, 0, 0)) == down)
+check("reflect without a normal turns back", DiscMath.reflect(east, Vector3.zero) == -east)
 
 -- Three bounces, then the fourth contact starts the return
 do
@@ -123,7 +127,30 @@ check("hit outside", DiscMath.hitFraction(a, b, Vector3.new(5, 0, 2.6), 2.5) == 
 check("hit on the edge", DiscMath.hitFraction(a, b, Vector3.new(5, 0, 2.5), 2.5) == 0.5)
 check("hit past the end", DiscMath.hitFraction(a, b, Vector3.new(12, 0, 0), 2.5) == 1)
 check("miss past the end", DiscMath.hitFraction(a, b, Vector3.new(12.6, 0, 0), 2.5) == nil)
-check("height is ignored", DiscMath.hitFraction(a, b, Vector3.new(5, 50, 0), 2.5) ~= nil)
+check("height counts", DiscMath.hitFraction(a, b, Vector3.new(5, 2.6, 0), 2.5) == nil)
+check("a tall body is hit low", DiscMath.hitFraction(a, b, Vector3.new(5, 4, 0), 2.5, 2, 1) ~= nil)
+check("and missed below its end", DiscMath.hitFraction(a, b, Vector3.new(5, 4.6, 0), 2.5, 2, 1) == nil)
+check("and missed above it", DiscMath.hitFraction(a, b, Vector3.new(5, -3.6, 0), 2.5, 2, 1) == nil)
+do -- the closed form against a fine search, for paths in any direction
+	local random = Random.new(11)
+	local worst = 0
+	for _ = 1, 400 do
+		local from, to = random:NextUnitVector() * random:NextNumber(0, 12), random:NextUnitVector() * random:NextNumber(0, 12)
+		if random:NextNumber() < 0.1 then
+			to = Vector3.new(from.X, to.Y, from.Z) -- straight up or down
+		end
+		local root = random:NextUnitVector() * random:NextNumber(0, 6)
+		local distance = DiscMath.segmentBody(from, to, root, 2.2, 1.4)
+		local best = math.huge
+		for i = 0, 400 do
+			local p = from:Lerp(to, i / 400)
+			local axis = Vector3.new(root.X, math.clamp(p.Y, root.Y - 2.2, root.Y + 1.4), root.Z)
+			best = math.min(best, (p - axis).Magnitude)
+		end
+		worst = math.max(worst, math.abs(best - distance))
+	end
+	check("closest place to a body", worst < 0.05, worst)
+end
 check("still disc", DiscMath.hitFraction(a, a, Vector3.new(1, 0, 0), 2.5) == 0)
 
 -- A fast disc that jumps over the target in one step still hits, with a target thinner than the step
@@ -163,7 +190,6 @@ for name, bad in
 		["inf"] = Vector3.new(math.huge, 0, 0),
 		["long"] = Vector3.new(500, 0, 0),
 		["short"] = Vector3.new(0.1, 0, 0),
-		["straight up"] = Vector3.new(0, 1, 0),
 	}
 do
 	check("bad aim " .. name, near(DiscMath.sanitizeAim(bad, back), back))
@@ -171,7 +197,37 @@ end
 check("bad aim nil", near(DiscMath.sanitizeAim(nil, back), back))
 check("bad aim and bad fallback", near(DiscMath.sanitizeAim(nil, Vector3.yAxis), Vector3.new(0, 0, -1)))
 check("good aim", near(DiscMath.sanitizeAim(east, back), east))
-check("good aim is flattened", near(DiscMath.sanitizeAim(Vector3.new(0.8, 0.6, 0), back), east))
+check("good aim keeps its rise", near(DiscMath.sanitizeAim(Vector3.new(0.8, 0.6, 0), back), Vector3.new(0.8, 0.6, 0)))
+check("good aim gets length 1", near(DiscMath.sanitizeAim(Vector3.new(0.6, -0.45, 0), back), Vector3.new(0.8, -0.6, 0)))
+for _, steep in { Vector3.yAxis, -Vector3.yAxis, Vector3.new(0.1, 0.99, 0) } do
+	local aim = DiscMath.sanitizeAim(steep, back)
+	check("steep aim is held back", math.abs(math.abs(aim.Y) - 0.985) < 1e-3 and math.abs(aim.Magnitude - 1) < 1e-4, aim)
+end
+
+-- A disc between a floor and a ceiling: all three axes, nothing gets out
+do
+	local planes = room(20, 20)
+	table.insert(planes, { point = Vector3.new(0, 0, 0), normal = Vector3.yAxis })
+	table.insert(planes, { point = Vector3.new(0, 18, 0), normal = -Vector3.yAxis })
+	local random = Random.new(3)
+	local escaped, slowest = 0, 1
+	for _ = 1, 40 do
+		local pos, dir, bounces = Vector3.new(0, 3, 0), random:NextUnitVector(), 0
+		for _ = 1, 200 do
+			pos, dir, bounces =
+				DiscMath.advance(planes, pos, dir, Config.MaxDiscSpeed * STEP, bounces, 1e6, R, SKIN, castPlanes, noTarget)
+			slowest = math.min(slowest, dir.Magnitude)
+			if math.abs(pos.X) > 20 - R or math.abs(pos.Z) > 20 - R or pos.Y < R or pos.Y > 18 - R then
+				escaped += 1
+				break
+			end
+		end
+	end
+	check("a closed room keeps the disc", escaped == 0 and slowest > 0.999, escaped)
+	local start = Vector3.new(0, 3, 0)
+	local pos, dir, bounces = DiscMath.advance(planes, start, down, 4, 0, 3, R, SKIN, castPlanes, noTarget)
+	check("one floor bounce", bounces == 1 and near(dir, Vector3.new(1, 1, 0).Unit) and pos.Y > R, pos)
+end
 
 -- Launch point
 do
@@ -189,12 +245,14 @@ end
 
 -- Return
 do
-	local pos, dir, caught = DiscMath.advanceReturn(Vector3.new(20, 3, 0), Vector3.zero, 2, 3)
+	local pos, dir, caught = DiscMath.advanceReturn(Vector3.new(20, 3, 0), Vector3.new(0, 3, 0), 2, 3)
 	check("return moves to the owner", not caught and near(pos, Vector3.new(18, 3, 0)) and dir == -east, pos)
-	pos, dir, caught = DiscMath.advanceReturn(Vector3.new(4.5, 3, 0), Vector3.new(0, 9, 0), 2, 3)
+	pos, dir, caught = DiscMath.advanceReturn(Vector3.new(4.5, 3, 0), Vector3.new(0, 3, 0), 2, 3)
 	check("return is caught", caught and near(pos, Vector3.new(3, 3, 0)), pos)
-	pos, dir, caught = DiscMath.advanceReturn(Vector3.new(0, 3, 0), Vector3.zero, 2, 3)
-	check("return on top of the owner", caught and near(pos, Vector3.new(0, 3, 0)) and dir == nil, pos)
+	pos, dir, caught = DiscMath.advanceReturn(Vector3.new(0, 12, 0), Vector3.zero, 2, 3)
+	check("return comes down to the owner", not caught and near(pos, Vector3.new(0, 10, 0)) and dir == -Vector3.yAxis, pos)
+	pos, dir, caught = DiscMath.advanceReturn(Vector3.zero, Vector3.zero, 2, 3)
+	check("return on top of the owner", caught and near(pos, Vector3.zero) and dir == nil, pos)
 end
 
 return result

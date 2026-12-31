@@ -1,21 +1,26 @@
 --!strict
--- Sends the aim direction (flat unit vector) to the simulation through AimBinding every frame.
--- The aim is where the center of the screen points, the same for mouse, touch and gamepad.
+-- Sends the aim direction (unit vector, up and down included) to the simulation through AimBinding every frame.
+-- The aim goes from the hand to what the center of the screen points at, the same for mouse, touch and gamepad.
 -- Studio test hook: set the Vector3 attribute "DebugAim" on this module to pin the aim.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")) :: any
+local Simulation = ReplicatedStorage:WaitForChild("Simulation")
+local DiscMath = (require :: any)(Simulation:WaitForChild("DiscMath"))
+local MatchState = (require :: any)(Simulation:WaitForChild("MatchState"))
 local Arena = require(script.Parent.Arena)
 local Abilities = require(script:WaitForChild("Abilities")) :: any
 local AimPreview = require(script:WaitForChild("AimPreview")) :: any
 
 local STEP_NAME = "DiscDuelsAim"
--- Distance in front of the character where the crosshair point starts to count, and where it counts fully.
--- Closer than that the direction is too jumpy, so the flat view direction is used.
-local NEAR_START = 4
-local NEAR_FULL = 8
+-- The camera looks from beside the character, so the distance of the point under the crosshair matters. Closer than
+-- NEAR the direction would get jumpy: such a point counts as this far.
+local NEAR = 10
+local FAR = 400
 local IS_STUDIO = RunService:IsStudio()
 
 local player = Players.LocalPlayer
@@ -23,6 +28,9 @@ local started = false
 local bindings: { [string]: InputBinding } = {}
 local lastDirection = Vector3.new(0, 0, -1)
 local warned = false
+local rayArena: Instance? = nil
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Include
 
 local Input = {}
 
@@ -52,47 +60,55 @@ function Input.getBinding(actionName: string, bindingName: string): InputBinding
 	return nil
 end
 
--- Direction from the character to the point where the view ray crosses the disc flight plane.
-function Input.aimFromView(view: CFrame, from: Vector3, discY: number): Vector3?
+-- Direction from the hand to the point the center of the view is on. `reachOf` tells how far that is.
+function Input.aimFromView(view: CFrame, from: Vector3, reachOf: (start: Vector3, look: Vector3) -> number): Vector3
 	local look = view.LookVector
-	local flatLook = flatUnit(look)
-	if not flatLook then
-		return nil
-	end
-	local distance = if math.abs(look.Y) > 1e-4 then (discY - view.Position.Y) / look.Y else -1
-	if distance <= 0 then
-		return flatLook
-	end
-	local delta = view.Position + look * distance - from
-	local right = Vector3.new(-flatLook.Z, 0, flatLook.X)
-	local ahead = delta:Dot(flatLook)
-	if ahead <= NEAR_START then
-		return flatLook
-	end
-	-- Fade the sideways part in, so the aim does not jump at the near limit.
-	local side = delta:Dot(right) * math.min(1, (ahead - NEAR_START) / (NEAR_FULL - NEAR_START))
-	return flatUnit(flatLook * ahead + right * side) or flatLook
+	-- Walls between the camera and the character are see-through and do not count: start beside the character.
+	local start = view.Position + look * math.max(0, (from - view.Position):Dot(look))
+	return (start + look * math.max(NEAR, reachOf(start, look)) - from).Unit
 end
 
-local function getDirection(match: Folder?, root: BasePart?): Vector3
+-- Distance to the first solid thing of the arena or the first enemy under the crosshair.
+local function reachIn(match: Folder, mySlot: number): (start: Vector3, look: Vector3) -> number
+	return function(start, look)
+		local arena = Arena.model(match)
+		if arena and arena ~= rayArena then
+			rayArena = arena
+			rayParams.FilterDescendantsInstances = { arena }
+		end
+		local hit = if arena then Workspace:Raycast(start, look * FAR, rayParams) else nil
+		local far = if hit then hit.Distance else FAR
+		local reach = far
+		local team = MatchState.teamOf(match, mySlot)
+		for slot = 1, MatchState.MAX_SLOTS do
+			local id = MatchState.idOf(match, slot)
+			local root = if id ~= 0 and MatchState.teamOf(match, slot) ~= team then MatchState.getRoot(id) else nil
+			if root and root:GetAttribute("KO") ~= true then
+				local distance, t =
+					DiscMath.segmentBody(start, start + look * far, root.Position, Config.BodyLow, Config.BodyHigh)
+				if distance <= Config.HitRadius then
+					reach = math.min(reach, far * t)
+				end
+			end
+		end
+		return reach
+	end
+end
+
+local function getDirection(match: Folder?, slot: number?, root: BasePart?): Vector3
 	if IS_STUDIO then
 		local pinned = script:GetAttribute("DebugAim")
-		local direction = if typeof(pinned) == "Vector3" then flatUnit(pinned) else nil
-		if direction then
-			return direction
+		if typeof(pinned) == "Vector3" and pinned.Magnitude > 0.01 then
+			return pinned.Unit
 		end
 	end
 	if not root then
 		return lastDirection
 	end
 
-	local discY = match and match:GetAttribute("DiscY")
 	local camera = Workspace.CurrentCamera
-	if type(discY) == "number" and camera then
-		local direction = Input.aimFromView(camera.CFrame, root.Position, discY)
-		if direction then
-			return direction
-		end
+	if match and slot and camera then
+		return Input.aimFromView(camera.CFrame, root.Position + Config.Hand, reachIn(match, slot))
 	end
 	return flatUnit(root.CFrame.LookVector) or lastDirection
 end
@@ -101,7 +117,7 @@ end
 local function step()
 	local match, slot = Arena.current()
 	local root = Arena.localRoot()
-	lastDirection = getDirection(match, root)
+	lastDirection = getDirection(match, slot, root)
 	Abilities.update(match, slot, root)
 	AimPreview.update(match, slot, root, lastDirection)
 

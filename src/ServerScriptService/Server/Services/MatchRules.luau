@@ -75,15 +75,35 @@ function MatchRules.assignSlots(mode: Mode, teams: { number }): { number }?
 	return out
 end
 
--- Random name out of the enabled arenas, nil when there is none.
-function MatchRules.pickArena(arenas: { { name: string, enabled: boolean } }, rng: Random): string?
-	local open: { string } = {}
-	for _, arena in arenas do
-		if arena.enabled then
-			table.insert(open, arena.name)
+-- Random name out of the enabled arenas, nil when there is none. An arena with weight 2 comes twice as often, and `last`
+-- comes again only when there is no other.
+function MatchRules.pickArena(
+	arenas: { { name: string, enabled: boolean, weight: number? } },
+	rng: Random,
+	last: string?
+): string?
+	local open: { { name: string, weight: number } } = {}
+	local total = 0
+	for _, skipLast in { true, false } do
+		for _, arena in arenas do
+			if arena.enabled and not (skipLast and arena.name == last) then
+				local weight = arena.weight or 1
+				table.insert(open, { name = arena.name, weight = weight })
+				total += weight
+			end
+		end
+		if #open > 0 then
+			break
 		end
 	end
-	return if #open > 0 then open[rng:NextInteger(1, #open)] else nil
+	local roll = rng:NextNumber(0, total)
+	for _, arena in open do
+		roll -= arena.weight
+		if roll <= 0 then
+			return arena.name
+		end
+	end
+	return nil
 end
 
 -- Team that has reached the winning score, 0 while the match goes on.

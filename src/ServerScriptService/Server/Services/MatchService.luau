@@ -16,12 +16,13 @@ local MatchBuilder = require(script.Parent.MatchBuilder)
 local MatchHooks = require(script.Parent.MatchHooks)
 local MatchRules = require(script.Parent.MatchRules)
 local MatchState = require(ReplicatedStorage.Simulation.MatchState)
+local NavGrid = require(script.Parent.NavGrid)
 local RateLimit = require(script.Parent.RateLimit)
 
 local READY_PER_SECOND = 2
 local REQUEST_INTERVAL = 0.5
 local MAX_NAME_LENGTH = 20
-local PRACTICE_ARENA = "Open"
+local PRACTICE_ARENA = "Practice"
 
 type Participant = {
 	slot: number,
@@ -208,6 +209,8 @@ local function bodyOf(player: Player): Body?
 	return nil
 end
 
+local lastArena: string? = nil -- of this server, so two matches in a row differ
+
 local function findArena(mode: MatchRules.Mode, wanted: string?): Model?
 	local name = wanted
 	if not name and mode == "Practice" then
@@ -216,10 +219,15 @@ local function findArena(mode: MatchRules.Mode, wanted: string?): Model?
 		local list = {}
 		for _, template in ServerStorage.Arenas:GetChildren() do
 			if template:IsA("Model") then
-				table.insert(list, { name = template.Name, enabled = template:GetAttribute("Enabled") ~= false })
+				table.insert(list, {
+					name = template.Name,
+					enabled = template:GetAttribute("Enabled") ~= false,
+					weight = template:GetAttribute("Weight") :: number?,
+				})
 			end
 		end
-		name = MatchRules.pickArena(list, arenaRng)
+		name = MatchRules.pickArena(list, arenaRng, lastArena)
+		lastArena = name
 	end
 	local template = if name then ServerStorage.Arenas:FindFirstChild(name) else nil
 	return if template and template:IsA("Model") then template else nil
@@ -308,7 +316,7 @@ function MatchService.startMatch(options: StartOptions): (string?, string?)
 		nextMatchNumber += 1
 	end
 	local center = Config.ArenaOrigin + Vector3.new((arenaIndex - 1) * Config.ArenaSpacing, 0, 0)
-	local layout = MatchBuilder.arena(template, name, center, isPractice)
+	local layout = MatchBuilder.arena(template, name, center, mode)
 
 	local participants: { Participant } = {}
 	local bots: { Participant } = {}
@@ -404,17 +412,24 @@ function MatchService.startMatch(options: StartOptions): (string?, string?)
 	end
 
 	-- The match folder goes in last: once it exists, the simulation moves people in.
+	for _, person in people do
+		if typeof(person.player) == "Instance" then -- the tests play with plain tables
+			layout.arena:AddPersistentPlayer(person.player)
+		end
+	end
 	layout.arena.Parent = workspace.Arenas
 	for _, p in bots do
 		BotService.place(p.character)
 	end
 	folder.Parent = workspace.Matches
+	local nav = NavGrid.of(template)
 	for _, p in bots do
 		BotService.startBrain({
 			botId = p.id,
 			slot = p.slot,
 			folder = folder,
-			walls = (layout.arena :: any).Walls,
+			arena = layout.arena,
+			nav = nav,
 			center = center,
 			spawnAt = layout.spawns[p.slot],
 			discs = discs,

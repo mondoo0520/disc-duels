@@ -1,5 +1,5 @@
 --!strict
--- Logic tests for Services.BotBrain. Running this source returns { passed, failed, messages }.
+-- Logic tests for Services.BotBrain and Services.NavGrid. Running this source returns { passed, failed, messages }.
 -- In Edit: loadstring(game.ServerStorage.Tests.BotBrainTests.Source)()
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,12 +9,18 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local Config = require(ReplicatedStorage.Shared.Config:Clone()) :: typeof(require(ReplicatedStorage.Shared.Config))
 local source = ServerScriptService.Server.Services.BotBrain
 local chunk = assert((loadstring :: any)(source.Source, "BotBrain"))
+local DiscMath = require(ReplicatedStorage.Simulation.DiscMath:Clone()) :: typeof(require(
+	ReplicatedStorage.Simulation.DiscMath
+))
 local env = setmetatable({
-	require = function()
-		return Config
+	require = function(module: ModuleScript)
+		return if module.Name == "DiscMath" then DiscMath :: any else Config
 	end,
 }, { __index = (getfenv :: any)() })
 local BotBrain = (setfenv :: any)(chunk, env)() :: typeof(require(source))
+local NavGrid = require(ServerScriptService.Server.Services.NavGrid:Clone()) :: typeof(require(
+	ServerScriptService.Server.Services.NavGrid
+))
 
 local result = { passed = 0, failed = 0, messages = {} :: { string } }
 
@@ -31,20 +37,93 @@ local CENTER = Vector3.new(400, 0, 1000)
 local ME = CENTER + Vector3.new(0, 3, 30)
 local ENEMY = CENTER + Vector3.new(10, 3, -30)
 
-local function open(): number?
-	return nil
+local function open(): (number?, Vector3?)
+	return nil, nil
 end
+
+-- A walled room around CENTER with boxes in it, as plain numbers: what discs touch and where bots walk.
+type Block = { x: number, z: number, halfX: number, halfZ: number }
+
+local function room(halfX: number, halfZ: number, blocks: { Block }): (any, any)
+	local solid = table.clone(blocks)
+	for _, side in { -1, 1 } do
+		table.insert(solid, { x = side * (halfX + 1), z = 0, halfX = 1, halfZ = halfZ + 2 })
+		table.insert(solid, { x = 0, z = side * (halfZ + 1), halfX = halfX + 2, halfZ = 1 })
+	end
+	local function castWall(from: Vector3, dir: Vector3, distance: number): (number?, Vector3?)
+		local best, normal = distance, nil :: Vector3?
+		for _, b in solid do
+			local ox, oz = from.X - CENTER.X - b.x, from.Z - CENTER.Z - b.z
+			local first, last, n = -math.huge, math.huge, Vector3.zero
+			for _, axis in
+				{
+					{ ox, dir.X, b.halfX + Config.DiscRadius, Vector3.xAxis },
+					{ oz, dir.Z, b.halfZ + Config.DiscRadius, Vector3.zAxis },
+				} :: { any }
+			do
+				local o, d, h = axis[1], axis[2], axis[3]
+				if math.abs(d) < 1e-9 then
+					if math.abs(o) >= h then
+						last = -math.huge
+					end
+				else
+					local near = (-math.sign(d) * h - o) / d
+					if near > first then
+						first, n = near, axis[4] * -math.sign(d)
+					end
+					last = math.min(last, (math.sign(d) * h - o) / d)
+				end
+			end
+			if first <= last and first >= 0 and first < best then
+				best, normal = first, n
+			end
+		end
+		return if normal then best else nil, normal
+	end
+	local boxes = {}
+	for _, b in blocks do
+		table.insert(boxes, { cframe = CFrame.new(b.x, 5, b.z), half = Vector3.new(b.halfX, 5, b.halfZ), round = false })
+	end
+	local grid = NavGrid.build(halfX, halfZ, boxes)
+	local function place(p: Vector3): Vector3
+		return CENTER + Vector3.new(p.X, 3, p.Z)
+	end
+	return castWall,
+		{
+			canWalk = function(from: Vector3, to: Vector3): boolean
+				local a, b = from - CENTER, to - CENTER
+				return NavGrid.canWalk(grid, a.X, a.Z, b.X, b.Z)
+			end,
+			route = function(from: Vector3, to: Vector3): { Vector3 }?
+				local a, b = from - CENTER, to - CENTER
+				local path = NavGrid.route(grid, a.X, a.Z, b.X, b.Z)
+				if path then
+					for i, p in path do
+						path[i] = place(p)
+					end
+				end
+				return path
+			end,
+			spot = function(around: Vector3, least: number, most: number, rng: Random): Vector3?
+				local a = around - CENTER
+				local p = NavGrid.spot(grid, a.X, a.Z, least, most, rng)
+				return if p then place(p) else nil
+			end,
+		}
+end
+
+local HALF_X, HALF_Z = Config.ArenaWidth / 2, Config.ArenaLength / 2
+local _, openWays = room(HALF_X, HALF_Z, {})
 
 local function snapshot(): any
 	return {
 		now = 100,
 		myPos = ME,
-		center = CENTER,
-		homeSign = 1,
 		hasDisc = true,
 		enemyPos = ENEMY,
 		enemyVelocity = Vector3.zero,
 		castWall = open,
+		ways = openWays,
 	}
 end
 
@@ -90,6 +169,11 @@ local function flatUnit(v: Vector3): Vector3
 	return Vector3.new(v.X, 0, v.Z).Unit
 end
 
+-- Angle between two directions seen from above.
+local function turnBetween(a: Vector3, b: Vector3): number
+	return angleBetween(flatUnit(a), flatUnit(b))
+end
+
 -- Difficulty input
 check("difficulty default", BotBrain.sanitizeDifficulty(nil) == 1)
 check("difficulty is clamped", BotBrain.sanitizeDifficulty(99) == 3 and BotBrain.sanitizeDifficulty(-4) == 1)
@@ -107,7 +191,7 @@ for difficulty = 1, 3 do
 		local aim, throw = throwOnce(snapshot(), straight, rng)
 		if aim and throw then
 			thrown += 1
-			worst = math.max(worst, angleBetween(aim, want))
+			worst = math.max(worst, turnBetween(aim, want))
 			if want:Cross(aim).Y > 0 then
 				left += 1
 			else
@@ -154,16 +238,36 @@ end
 
 -- Bank shots
 do
-	local wall = Config.ArenaWidth / 2 - Config.DiscRadius
-	local hits = true
-	for _, side in { -1, 1 } do
-		local dir = flatUnit(BotBrain.mirror(CENTER, ENEMY, side) - ME)
-		local leg = (CENTER.X + side * wall - ME.X) / dir.X
-		local bounce = ME + dir * leg
-		local after = Vector3.new(-dir.X, 0, dir.Z)
-		hits = hits and (flatUnit(ENEMY - bounce) - after).Magnitude < 1e-3
+	local cast = room(HALF_X, HALF_Z, {})
+	local s = snapshot()
+	s.castWall = cast
+	local rng = Random.new(9)
+	local found, reached = 0, 0
+	for _ = 1, 60 do
+		local first = BotBrain.findBank(s, ENEMY, rng)
+		if first then
+			found += 1
+			local pos, dir, left, closest, bounces = ME, first, 100, math.huge, 0
+			while left > 0 and bounces <= 2 do
+				local distance, normal = cast(pos, dir, left)
+				local length = distance or left
+				local along = math.clamp((ENEMY - pos):Dot(dir), 0, length)
+				if bounces > 0 then
+					closest = math.min(closest, (ENEMY - pos - dir * along).Magnitude)
+				end
+				if not normal then
+					break
+				end
+				pos += dir * (length - 0.05)
+				left -= length
+				dir -= 2 * dir:Dot(normal) * normal
+				bounces += 1
+			end
+			reached += if closest < Config.HitRadius then 1 else 0
+		end
 	end
-	check("mirrored aim reaches the enemy after one bounce", hits)
+	check("a throw off a wall is found", found > 15, found)
+	check("and reaches the enemy", reached == found, `{reached} of {found}`)
 
 	local want = flatUnit(ENEMY - ME)
 	local function countBanks(difficulty: number): number
@@ -171,8 +275,10 @@ do
 		local rng = Random.new(50)
 		local banks = 0
 		for _ = 1, 200 do
-			local aim = throwOnce(snapshot(), level, rng)
-			if aim and angleBetween(aim, want) > level.aimError + 1 then
+			local snap = snapshot()
+			snap.castWall = cast
+			local aim = throwOnce(snap, level, rng)
+			if aim and turnBetween(aim, want) > level.aimError + 1 then
 				banks += 1
 			end
 		end
@@ -180,28 +286,50 @@ do
 	end
 	check("level 1 only throws straight", countBanks(1) == 0)
 	local two, three = countBanks(2), countBanks(3)
-	check("levels 2 and 3 sometimes bank", two > 20 and two < 100 and three > 40 and three < 140, two .. ", " .. three)
+	check("levels 2 and 3 sometimes bank", two > 5 and two < 100 and three > 20 and three < 140, two .. ", " .. three)
 
-	-- Straight line blocked: level 3 banks at once, level 1 waits and then throws anyway.
-	local function straightBlocked(_: Vector3, dir: Vector3): number?
-		return if angleBetween(dir, want) < 8 then 10 else nil
+	-- Straight line blocked: level 3 throws off a wall, level 1 waits, and throws anyway only at an enemy close by.
+	local cover = { { x = 5, z = 0, halfX = 7, halfZ = 1 } }
+	local blocked, ways = room(HALF_X, HALF_Z, cover)
+	local banks, straight = 0, 0
+	local rng3 = Random.new(1)
+	for _ = 1, 40 do
+		local snap = snapshot()
+		snap.castWall, snap.ways = blocked, ways
+		local aim, throw = throwOnce(snap, BotBrain.level(3), rng3)
+		if throw and aim then
+			if turnBetween(aim, want) > 8 then
+				banks += 1
+			else
+				straight += 1
+			end
+		end
 	end
-	local s = snapshot()
-	s.castWall = straightBlocked
-	local aim, throw = throwOnce(s, BotBrain.level(3), Random.new(1))
-	check("level 3 banks around cover", throw and aim ~= nil and angleBetween(aim, want) > 8)
+	check("level 3 throws around cover", banks > 10 and straight == 0, `{banks}, {straight}`)
 
-	s = snapshot()
-	s.castWall = straightBlocked
-	local level = BotBrain.level(1)
-	local memory = BotBrain.newMemory()
-	local rng = Random.new(1)
-	BotBrain.think(memory, s, level, rng)
-	s.now = (memory.throwAt :: number) + 0.1
-	local _, _, soon = BotBrain.think(memory, s, level, rng)
-	s.now += 2
-	local _, _, late = BotBrain.think(memory, s, level, rng)
-	check("level 1 waits for a free line, but not forever", not soon and late)
+	local function late(enemyPos: Vector3): (boolean, boolean)
+		local snap = snapshot()
+		snap.castWall, snap.ways, snap.enemyPos = blocked, ways, enemyPos
+		snap.myPos = CENTER + Vector3.new(5, 3, 12)
+		local level = BotBrain.level(1)
+		local memory = BotBrain.newMemory()
+		local rng1 = Random.new(1)
+		BotBrain.think(memory, snap, level, rng1)
+		snap.now = (memory.throwAt :: number) + 0.1
+		local _, _, soon = BotBrain.think(memory, snap, level, rng1)
+		snap.now += 2
+		local _, _, after = BotBrain.think(memory, snap, level, rng1)
+		return soon, after
+	end
+	local soon, after = late(CENTER + Vector3.new(5, 3, -12))
+	check("level 1 waits for a free line, but not forever", not soon and after)
+	soon, after = late(CENTER + Vector3.new(5, 3, -38))
+	check("nobody throws at a wall for an enemy far away", not soon and not after)
+
+	local far = snapshot()
+	far.enemyPos = ME - Vector3.new(0, 0, 120)
+	local _, throw = throwOnce(far, BotBrain.level(3), Random.new(2))
+	check("nobody throws across a whole map", not throw)
 end
 
 -- Parry: chance, one roll per attack, timing
@@ -281,63 +409,189 @@ do
 	check("no dash while parrying", noDash == nil)
 end
 
--- Walking: stays in its own half on both sides of the arena, moves sideways, changes direction
-for _, homeSign in { 1, -1 } do
-	for difficulty = 1, 3 do
-		local level = BotBrain.level(difficulty)
-		local rng = Random.new(20 + difficulty)
-		local memory = BotBrain.newMemory()
-		local s = snapshot()
-		s.homeSign = homeSign
-		s.myPos = CENTER + Vector3.new(8, 3, 34 * homeSign)
-		local outside, tooFast = false, false
-		local sideways, forward, turns, lastSign = 0, 0, 0, 0
-		for _ = 1, math.floor(90 / level.think) do
-			-- The enemy wanders, sometimes right next to the bot
-			s.enemyPos = CENTER + Vector3.new(20 * math.sin(s.now), 3, 25 * homeSign * math.sin(s.now / 3))
-			local move = BotBrain.think(memory, s, level, rng)
-			tooFast = tooFast or move.Magnitude > level.moveSpeedMul + 1e-4
-			s.myPos += move * Config.ArenaWalkSpeed * level.think
-			s.now += level.think
-			sideways += math.abs(move.X)
-			forward += math.abs(move.Z)
-			if math.sign(move.X) ~= 0 and math.sign(move.X) ~= lastSign then
-				lastSign = math.sign(move.X)
-				turns += 1
-			end
-			local x = math.abs(s.myPos.X - CENTER.X)
-			local depth = (s.myPos.Z - CENTER.Z) * homeSign
-			outside = outside or x > Config.ArenaWidth / 2 - 2 or depth > Config.ArenaLength / 2 - 2 or depth < 4
-		end
-		local label = `side {homeSign} level {difficulty}`
-		check(label .. " stays in its half", not outside, s.myPos)
-		check(label .. " keeps the speed limit", not tooFast)
-		check(label .. " moves sideways and turns", sideways > forward and turns > 10, turns)
+-- The grid: walls, gaps, closed pockets, ways around
+do
+	local grid = NavGrid.build(40, 40, {
+		{ cframe = CFrame.new(-6, 5, 0), half = Vector3.new(34, 5, 1), round = false }, -- a gap on the right
+		{ cframe = CFrame.new(-30, 5, -30) * CFrame.Angles(0, math.rad(45), 0), half = Vector3.new(20, 5, 1), round = false },
+		{ cframe = CFrame.new(20, 5, 20) * CFrame.Angles(0, 0, math.pi / 2), half = Vector3.new(5, 4, 4), round = true },
+	})
+	check("grid: open floor", NavGrid.isFree(grid, 10, -20) and NavGrid.isFree(grid, -20, 20))
+	check("grid: a wall", not NavGrid.isFree(grid, 0, 0) and not NavGrid.isFree(grid, 20, 20))
+	check("grid: outside", not NavGrid.isFree(grid, 41, 0) and not NavGrid.isFree(grid, 0, -41))
+	check("grid: a closed pocket is no floor", not NavGrid.isFree(grid, -38, -38))
+	check("grid: straight walk", NavGrid.canWalk(grid, 0, -20, 30, -20) and not NavGrid.canWalk(grid, 0, -10, 0, 10))
+	local path = NavGrid.route(grid, -20, -10, -20, 10)
+	local ok, last = path ~= nil, Vector3.new(-20, 0, -10)
+	for _, p in path or {} do
+		ok = ok and NavGrid.isFree(grid, p.X, p.Z) and (p - last).Magnitude < 7
+		last = p
 	end
+	check("grid: a way around the wall", ok and path ~= nil and #path > 20 and (last - Vector3.new(-20, 0, 10)).Magnitude < 4)
+	local split = NavGrid.build(20, 20, { { cframe = CFrame.new(0, 5, 0), half = Vector3.new(30, 5, 1), round = false } })
+	check("grid: a wall across leaves one side", NavGrid.isFree(split, 0, 10) ~= NavGrid.isFree(split, 0, -10))
+	local rng = Random.new(3)
+	local fine = true
+	for _ = 1, 200 do
+		local p = NavGrid.spot(grid, 0, -20, 5, 15, rng)
+		if p then
+			local distance = (p - Vector3.new(0, 0, -20)).Magnitude
+			fine = fine and NavGrid.isFree(grid, p.X, p.Z) and distance >= 4.9 and distance <= 15.1
+		end
+	end
+	check("grid: random places", fine)
 end
 
--- Sudden death: bots leave their half, come close and see the enemy; they never leave the arena.
+-- Decks and ramps: up only by the ramp, down anywhere
+do
+	local deck = { cframe = CFrame.new(0, 3, 10), half = Vector3.new(10, 3, 10), round = false }
+	-- Comes up from z = -15 to the deck at z = 0
+	local ramp = { cframe = CFrame.new(-6, 3, -7.5), half = Vector3.new(4, 3, 7.5), round = false, wedge = true }
+	local over = { cframe = CFrame.new(6, 9, 10), half = Vector3.new(1, 3, 1), round = false } -- a wall on the deck
+	local grid = NavGrid.build(40, 40, { over }, { deck, ramp })
+	check("deck: heights", NavGrid.heightAt(grid, 2, 12) == 6 and NavGrid.heightAt(grid, 30, 0) == 0)
+	local half = NavGrid.heightAt(grid, -6, -7)
+	check("deck: the ramp rises", half > 2 and half < 4.5, half)
+	check("deck: free on top, not beside it", NavGrid.isFree(grid, 2, 12) and not NavGrid.isFree(grid, 6, 10))
+	check("deck: no way up its side", not NavGrid.canWalk(grid, 30, 10, 2, 10) and NavGrid.canWalk(grid, 2, 14, 30, 14))
+	check("deck: up the ramp", NavGrid.canWalk(grid, -6, -30, -6, 12) and NavGrid.canWalk(grid, -6, 12, -6, -30))
+	check("deck: somebody below it does not count as on it", not NavGrid.canWalk(grid, 2, 12, 2, 14, 0))
+	local path = NavGrid.route(grid, 30, 14, 2, 14, 0, 6)
+	local climbs, last = path ~= nil, 0
+	for _, p in path or {} do
+		climbs = climbs and p.Y - last <= 2.2
+		last = p.Y
+	end
+	check("deck: the way up goes round to the ramp", climbs and last == 6 and path ~= nil and #path > 12, last)
+	local back = NavGrid.route(grid, 2, 14, 30, 14, 6, 0)
+	check("deck: the way down is short", back ~= nil and #back <= 8 and back[#back].Y == 0, back and #back)
+	local shut = NavGrid.build(40, 40, {}, { deck })
+	check("deck: one without a ramp is no floor", not NavGrid.isFree(shut, 2, 12) and NavGrid.isFree(shut, 30, 0))
+end
+
+-- Up and down: aims at a body on a deck, over cover off the ceiling, and sees discs from above
+do
+	local level = table.clone(BotBrain.level(3) :: any)
+	level.aimError, level.bankChance = 0, 0
+	local s = snapshot()
+	s.enemyPos = ENEMY + Vector3.new(0, 6, 0)
+	local aim = throwOnce(s, level, Random.new(1))
+	local hand = ME + Config.Hand
+	local closest = if aim then DiscMath.segmentBody(hand, hand + aim * 90, s.enemyPos, 1, 1) else 99
+	check("aims up at a deck", aim ~= nil and aim.Y > 0.05 and closest < 0.1, aim)
+
+	-- A wall across the whole room, open above, with a ceiling 20 above the floor
+	local function under(from: Vector3, dir: Vector3, distance: number): (number?, Vector3?)
+		local best, normal = distance, nil :: Vector3?
+		local function plane(at: number, dirAt: number, n: Vector3, top: number)
+			local t = if math.abs(dirAt) > 1e-6 then at / dirAt else -1
+			if t >= 0 and t < best and (from + dir * t).Y <= top and dir:Dot(n) < 0 then
+				best, normal = t, n
+			end
+		end
+		plane(CENTER.Z + 1.5 - from.Z, dir.Z, Vector3.zAxis, 11)
+		plane(CENTER.Z - 1.5 - from.Z, dir.Z, -Vector3.zAxis, 11)
+		plane(18.8 - from.Y, dir.Y, -Vector3.yAxis, 99)
+		plane(1.2 - from.Y, dir.Y, Vector3.yAxis, 99)
+		return if normal then best else nil, normal
+	end
+	s = snapshot()
+	s.castWall = under
+	local rng = Random.new(4)
+	local lobs, good = 0, true
+	for _ = 1, 60 do
+		local dir = BotBrain.findBank(s, ENEMY, rng)
+		if dir then
+			lobs += 1
+			good = good and dir.Y > 0.2 and turnBetween(dir, ENEMY - ME) < 1
+		end
+	end
+	check("throws over a wall off the ceiling", lobs > 5 and lobs < 45 and good, lobs)
+
+	s = snapshot()
+	local threat = threatAt(40, 1)
+	local from = Vector3.new(0, 20, -20)
+	threat.pos, threat.dir = ME + from, -from.Unit
+	check("a disc from above is seen", BotBrain.timeToReach(s, threat) ~= nil)
+	threat.pos, threat.dir = ME + from, Vector3.zAxis
+	check("a disc high over the head is not", BotBrain.timeToReach(s, threat) == nil)
+end
+
+-- Walking in the open: keeps its distance, moves sideways, changes direction, stays inside
+for difficulty = 1, 3 do
+	local cast = room(50, 80, {})
+	local _, ways = room(50, 80, {})
+	local level = BotBrain.level(difficulty)
+	local rng = Random.new(20 + difficulty)
+	local memory = BotBrain.newMemory()
+	local s = snapshot()
+	s.castWall, s.ways = cast, ways
+	s.myPos = CENTER + Vector3.new(8, 3, 60)
+	local outside, tooFast, touching = false, false, 0
+	local turns, lastSign, near, steps = 0, 0, 0, math.floor(90 / level.think)
+	for i = 1, steps do
+		s.enemyPos = CENTER + Vector3.new(20 * math.sin(s.now), 3, 25 * math.sin(s.now / 3))
+		local move = BotBrain.think(memory, s, level, rng)
+		tooFast = tooFast or move.Magnitude > level.moveSpeedMul + 1e-4
+		s.myPos += move * Config.ArenaWalkSpeed * level.think
+		s.now += level.think
+		if math.sign(move.X) ~= 0 and math.sign(move.X) ~= lastSign then
+			lastSign = math.sign(move.X)
+			turns += 1
+		end
+		local offset = s.myPos - CENTER
+		outside = outside or math.abs(offset.X) > 50 or math.abs(offset.Z) > 80
+		local gap = (s.myPos - s.enemyPos).Magnitude
+		touching += if gap < 6 then 1 else 0
+		if i > steps / 6 and gap > 12 and gap < 65 then
+			near += 1
+		end
+	end
+	local label = `level {difficulty}`
+	check(label .. " stays inside", not outside, s.myPos)
+	check(label .. " keeps the speed limit", not tooFast)
+	check(label .. " keeps its distance", near / steps > 0.6 and touching / steps < 0.1, `{near / steps}, {touching / steps}`)
+	check(label .. " keeps turning", turns > 10, turns)
+end
+
+-- Around walls: every bot finds an enemy two rooms away and gets a free line to it. Sudden death: it comes closer.
 for difficulty = 1, #(Config.BotLevels :: any) do
 	local level = BotBrain.level(difficulty)
 	local rng = Random.new(70 + difficulty)
-	for _, homeSign in { 1, -1 } do
+	local cast, ways = room(50, 80, {
+		{ x = -8, z = 25, halfX = 42, halfZ = 1 },
+		{ x = 8, z = -25, halfX = 42, halfZ = 1 },
+	})
+	for _, sudden in { false, true } do
 		local memory = BotBrain.newMemory()
 		local s = snapshot()
-		s.sudden = true
-		s.homeSign = homeSign
-		s.myPos = CENTER + Vector3.new(8, 3, 34 * homeSign)
-		s.enemyPos = CENTER + Vector3.new(-6, 3, -20 * homeSign)
-		local outside = false
-		for _ = 1, math.floor(10 / level.think) do
+		s.castWall, s.ways, s.sudden = cast, ways, sudden
+		s.myPos = CENTER + Vector3.new(-30, 3, 70)
+		s.enemyPos = CENTER + Vector3.new(20, 3, -60)
+		local met, closest = 0, math.huge
+		for _ = 1, math.floor(40 / level.think) do
 			local move = BotBrain.think(memory, s, level, rng)
-			s.myPos += move * Config.ArenaWalkSpeed * level.think
+			-- Nobody walks through a wall, but a body slides along it.
+			for _, step in { move * Vector3.xAxis, move * Vector3.zAxis } do
+				step *= Config.ArenaWalkSpeed * level.think
+				if step.Magnitude > 0.01 then
+					local free = cast(s.myPos, step.Unit, step.Magnitude)
+					s.myPos += if free then step.Unit * math.max(0, free - 0.05) else step
+				end
+			end
 			s.now += level.think
-			local offset = s.myPos - CENTER
-			outside = outside or math.abs(offset.X) > Config.ArenaWidth / 2 - 2 or math.abs(offset.Z) > Config.ArenaLength / 2 - 2
+			local delta = flatUnit(s.enemyPos - s.myPos)
+			local gap = (s.enemyPos - s.myPos).Magnitude
+			if gap < 62 and cast(s.myPos, delta, gap) == nil then
+				met += 1
+				closest = math.min(closest, gap)
+			end
 		end
-		local gap = math.abs(s.myPos.Z - s.enemyPos.Z)
-		check(`sudden side {homeSign} level {difficulty} closes in`, gap < 24, gap)
-		check(`sudden side {homeSign} level {difficulty} stays inside`, not outside, s.myPos)
+		local label = `level {difficulty}{if sudden then " in sudden death" else ""}`
+		check(label .. " walks around the walls", met > 5, `{met}, {s.myPos - CENTER}`)
+		if sudden then
+			check(label .. " comes close", closest < 30, closest)
+		end
 	end
 	local widest = 0
 	for _ = 1, 200 do

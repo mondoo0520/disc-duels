@@ -6,13 +6,14 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local MatchState = require(ReplicatedStorage.Simulation.MatchState)
 
 local SLOT_COUNT = 4
 
 export type Layout = {
 	arena: Model,
 	center: Vector3,
-	discY: number,
+	floorY: number,
 	spawns: { Vector3 }, -- bot root positions, by slot
 	faces: { Vector3 },
 }
@@ -36,21 +37,25 @@ local function flatLook(cframe: CFrame): Vector3
 	return if look.Magnitude > 0.001 then look.Unit else Vector3.new(0, 0, -1)
 end
 
-function MatchBuilder.arena(template: Model, name: string, center: Vector3, practice: boolean?): Layout
+-- `mode` picks the seats: a 1v1 starts at the Duel markers when the template has them, they are closer to the middle.
+function MatchBuilder.arena(template: Model, name: string, center: Vector3, mode: string?): Layout
 	local arena = template:Clone()
 	arena.Name = name
-	arena.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	-- Whole and at once for the people in the match (MatchService names them), by distance for everybody else.
+	arena.ModelStreamingMode = Enum.ModelStreamingMode.PersistentPerPlayer
 	arena:PivotTo(CFrame.new(center))
 	local groundY = floorTop(arena)
 	local spawns: { Vector3 } = {}
 	local faces: { Vector3 } = {}
 	for slot = 1, SLOT_COUNT do
-		local marker = (arena :: any).Spawns["Spawn" .. slot]
+		local markers = (arena :: any).Spawns
+		local marker = if mode == "1v1" then markers:FindFirstChild("Duel" .. slot) else nil
+		marker = marker or markers["Spawn" .. slot]
 		local cframe: CFrame = if marker:IsA("Attachment") then marker.WorldCFrame else marker.CFrame
 		spawns[slot] = Vector3.new(cframe.X, groundY + Config.RootHeight, cframe.Z)
 		faces[slot] = flatLook(cframe)
 	end
-	if practice then
+	if mode == "Practice" then
 		-- Seat 1 is the player and seat 2 the trainer bot; both stand where a straight throw reaches
 		local y = groundY + Config.RootHeight
 		spawns[1] = Vector3.new(center.X, y, center.Z - Config.PracticePlayerZ)
@@ -61,7 +66,7 @@ function MatchBuilder.arena(template: Model, name: string, center: Vector3, prac
 	return {
 		arena = arena,
 		center = center,
-		discY = groundY + Config.DiscHeight,
+		floorY = groundY,
 		spawns = spawns,
 		faces = faces,
 	}
@@ -116,7 +121,7 @@ function MatchBuilder.folder(
 		folder:SetAttribute("Slot" .. seat.slot, seat.id)
 		folder:SetAttribute("Team" .. seat.slot, seat.team)
 		local at = layout.spawns[seat.slot]
-		local disc = createDisc(seat.slot, Vector3.new(at.X, layout.discY, at.Z))
+		local disc = createDisc(seat.slot, at)
 		disc.Parent = discsModel
 		table.insert(discs, disc)
 	end
@@ -131,8 +136,8 @@ function MatchBuilder.folder(
 	folder:SetAttribute("ExitFace", exitFace)
 	folder:SetAttribute("Score1", 0)
 	folder:SetAttribute("Score2", 0)
-	folder:SetAttribute("DiscY", layout.discY)
-	folder:SetAttribute("WallCount", #(layout.arena :: any).Walls:GetChildren()) -- clients count the same way
+	folder:SetAttribute("FloorY", layout.floorY)
+	folder:SetAttribute("SolidCount", MatchState.countSolids(layout.arena)) -- clients count the same way
 	folder:SetAttribute("Winner", 0)
 	folder:SetAttribute("ShowcaseSlot", 0)
 	folder:SetAttribute("ResultAtClock", 0)

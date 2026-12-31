@@ -14,9 +14,10 @@ local NEAR = 60 -- studs from the arena's exit point to count as back in the lob
 
 -- Arena templates by name: what players read, and one line under it.
 local ARENAS: { [string]: { name: string, line: string } } = {
-	Open = { name = "너른 경기장", line = "숨을 곳이 적어요. 먼저 움직이세요" },
+	Open = { name = "너른 경기장", line = "양옆 단상을 먼저 잡아 보세요" },
 	Pillars = { name = "기둥 경기장", line = "기둥 사이로 튕겨 보세요" },
 	Angles = { name = "수정 경기장", line = "비스듬한 벽이 원반을 꺾어요" },
+	Hospital = { name = "병원", line = "문 뒤와 모퉁이를 조심하세요" },
 }
 local PRACTICE = { name = "연습장", line = "마음껏 던져 보세요" }
 local TUTORIAL = { name = "연습장", line = "1분이면 다 배워요" }

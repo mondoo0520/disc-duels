@@ -39,7 +39,7 @@ end
 for text, value in
 	{
 		["대시는 %s초마다"] = Config.DashCooldown,
-		["벽에 %s번까지"] = Config.MaxBounces,
+		["천장에 %s번까지"] = Config.MaxBounces,
 		["%s초가 지나면 서든데스"] = Config.SuddenDeathAfter,
 		["%s점을 먼저 따면"] = Config.WinScore,
 		["안 오면 %s초 뒤에 봇"] = Config.PadBotOfferAfter,

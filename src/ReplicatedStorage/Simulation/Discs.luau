@@ -1,6 +1,6 @@
 --!strict
--- Throwing, flight, wall bounces, parries, hits and the return. A disc is an anchored part moved by hand:
--- the walls are found with a sphere cast, so both sides compute the same path.
+-- Throwing, flight, bounces, parries, hits and the return. A disc is an anchored part moved by hand in all three axes:
+-- whatever is solid in the arena is found with a sphere cast, so both sides compute the same path.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -15,7 +15,6 @@ local Rules = require(script.Parent.Rules)
 local ServerIntents = require(script.Parent.ServerIntents)
 
 -- A disc this far from its owner's spawn has escaped (missing wall): call it back.
-local ESCAPE_DISTANCE = 2 * Config.ArenaLength
 local SPAWN_KEYS = { "Spawn1", "Spawn2", "Spawn3", "Spawn4" }
 
 type FlightContext = {
@@ -30,7 +29,8 @@ type FlightContext = {
 -- Scratch values for a single call into DiscMath. Never read across steps.
 local flight: FlightContext = { params = nil, match = nil, attackSlot = 0, hitRoot = nil, hitSlot = 0, parrySlot = 0 }
 
-local wallParams: { [Instance]: RaycastParams } = setmetatable({}, { __mode = "k" }) :: any
+-- By arena. Looks and people-only colliders have CanQuery off there, so the whole model can be the filter.
+local solidParams: { [Instance]: RaycastParams } = setmetatable({}, { __mode = "k" }) :: any
 
 local Discs = {}
 
@@ -64,24 +64,23 @@ local function bump(inst: Instance, name: string, amount: number)
 	inst:SetAttribute(name, (inst:GetAttribute(name) or 0) + amount)
 end
 
-local function getWallParams(match: Folder): RaycastParams?
+local function getSolids(match: Folder): RaycastParams?
 	local arenas = Workspace:FindFirstChild("Arenas")
 	local arena = if arenas then arenas:FindFirstChild(match.Name) else nil
-	local walls = if arena then arena:FindFirstChild("Walls") else nil
-	if walls == nil then
+	if arena == nil then
 		return nil
 	end
-	local params = wallParams[walls]
+	local params = solidParams[arena]
 	if params == nil then
 		params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Include
-		params.FilterDescendantsInstances = { walls }
-		wallParams[walls] = params
+		params.FilterDescendantsInstances = { arena }
+		solidParams[arena] = params
 	end
 	return params
 end
 
-local function castWalls(
+local function castSolids(
 	ctx: FlightContext,
 	from: Vector3,
 	radius: number,
@@ -130,7 +129,7 @@ local function visitTargets(ctx: FlightContext, from: Vector3, to: Vector3): num
 			continue
 		end
 		local radius = if parries then Config.ParryRadius else Config.HitRadius
-		local t = DiscMath.hitFraction(from, to, root.Position, radius)
+		local t = DiscMath.hitFraction(from, to, root.Position, radius, Config.BodyLow, Config.BodyHigh)
 		if t and (best == nil or t < best) then
 			best = t
 			ctx.hitRoot = root
@@ -146,10 +145,10 @@ local function moveDisc(disc: BasePart, position: Vector3)
 end
 
 -- Start point of a disc leaving `root` towards `dir`. Same rule for throws and parries.
-local function launchFrom(params: RaycastParams, root: BasePart, dir: Vector3, discY: number): Vector3
+local function launchFrom(params: RaycastParams, root: BasePart, dir: Vector3): Vector3
 	flight.params = params
-	local from = Vector3.new(root.Position.X, discY, root.Position.Z)
-	return DiscMath.launchPoint(flight, from, dir, Config.ThrowOffset, Config.DiscRadius, Config.WallSkin, castWalls)
+	local from = root.Position + Config.Hand
+	return DiscMath.launchPoint(flight, from, dir, Config.ThrowOffset, Config.DiscRadius, Config.WallSkin, castSolids)
 end
 
 -- Puts a disc back in its owner's hand. The part stays where it is: clients draw the held disc.
@@ -178,9 +177,8 @@ function Discs.tryThrow(match: Folder, slot: number, root: BasePart, dir: Vector
 		return false
 	end
 	local disc = MatchState.getDisc(match, slot)
-	local discY = match:GetAttribute("DiscY")
-	local params = getWallParams(match)
-	if disc == nil or params == nil or type(discY) ~= "number" then
+	local params = getSolids(match)
+	if disc == nil or params == nil then
 		return false
 	end
 	if disc:GetAttribute("State") ~= "Held" then
@@ -191,7 +189,7 @@ function Discs.tryThrow(match: Folder, slot: number, root: BasePart, dir: Vector
 	end
 	local isTrainer = MatchState.isPractice(match) and MatchState.isBot(MatchState.idOf(match, slot))
 	local speed, maxBounces = Rules.throwStats(MatchState.isSudden(match), isTrainer)
-	moveDisc(disc, launchFrom(params, root, dir, discY))
+	moveDisc(disc, launchFrom(params, root, dir))
 	disc:SetAttribute("State", "Flying")
 	disc:SetAttribute("AttackSlot", slot)
 	disc:SetAttribute("Dir", dir)
@@ -313,7 +311,7 @@ end
 -- The disc becomes the parrying player's attack and leaves from their hand.
 local function parryDisc(match: Folder, disc: BasePart, params: RaycastParams, slot: number, root: BasePart)
 	local dir = Inputs.aimOf(MatchState.idOf(match, slot), root)
-	moveDisc(disc, launchFrom(params, root, dir, disc.Position.Y))
+	moveDisc(disc, launchFrom(params, root, dir))
 	disc:SetAttribute("AttackSlot", slot)
 	disc:SetAttribute("Dir", dir)
 	disc:SetAttribute("Speed", Rules.parriedSpeed(disc:GetAttribute("Speed") or 0))
@@ -359,7 +357,7 @@ local function stepStrike(match: Folder, disc: BasePart, params: RaycastParams, 
 end
 
 local function simulateFlying(match: Folder, disc: BasePart, deltaTime: number)
-	local params = getWallParams(match)
+	local params = getSolids(match)
 	local dir = disc:GetAttribute("Dir")
 	if params == nil or typeof(dir) ~= "Vector3" then
 		return
@@ -385,7 +383,7 @@ local function simulateFlying(match: Folder, disc: BasePart, deltaTime: number)
 		disc:GetAttribute("MaxBounces") or Config.MaxBounces,
 		Config.DiscRadius,
 		Config.WallSkin,
-		castWalls,
+		castSolids,
 		visitTargets
 	)
 	moveDisc(disc, position)
@@ -410,7 +408,7 @@ local function simulateFlying(match: Folder, disc: BasePart, deltaTime: number)
 		startReturn(disc)
 	else
 		local spawnAt = match:GetAttribute(SPAWN_KEYS[disc:GetAttribute("OwnerSlot") or 1])
-		if typeof(spawnAt) == "Vector3" and (position - spawnAt).Magnitude > ESCAPE_DISTANCE then
+		if typeof(spawnAt) == "Vector3" and (position - spawnAt).Magnitude > Config.DiscRange then
 			startReturn(disc)
 		end
 	end

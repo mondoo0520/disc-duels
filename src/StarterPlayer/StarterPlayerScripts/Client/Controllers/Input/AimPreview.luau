@@ -1,5 +1,6 @@
 --!strict
--- Aim line near the floor: up to the first wall, then a short piece of the bounce. Only the local player sees it.
+-- Aim line from the hand to the first wall, floor or ceiling, a ring where it lands and a short piece of the bounce.
+-- Only the local player sees it.
 -- Uses the same math as the simulation (DiscMath), so the line matches the real first bounce.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,22 +11,26 @@ local DiscMath = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):W
 local Arena = require(script.Parent.Parent.Arena)
 local Abilities = require(script.Parent.Abilities) :: any
 
-local MAX_LENGTH = 150
-local BOUNCE_LENGTH = 8
-local FLOOR_GAP = 0.3
-local WIDTH = 0.35
-local LINE_TRANSPARENCY = 0.45
+local MAX_LENGTH = 400
+local BOUNCE_LENGTH = 14
+local WIDTH = 0.3
+-- The line fades towards the crosshair, or it would cover whoever stands there.
+local LINE_FADE = NumberSequence.new(0.35, 0.85)
+local BOUNCE_FADE = NumberSequence.new(0.35, 1)
+local RING_SIZE, RING_WIDTH = 2.6, 0.45
+local RING_GAP = 0.06 -- off the surface
+local RING_SIDES = 12
 
-type View = { part: Part, points: { Attachment }, line: Beam, bounce: Beam }
+type View = { part: Part, points: { Attachment }, line: Beam, bounce: Beam, ring: { Beam } }
 
 local view: View? = nil
 local params = RaycastParams.new()
 params.FilterType = Enum.RaycastFilterType.Include
-local paramsWalls: Instance? = nil
+local paramsArena: Instance? = nil
 
 local AimPreview = {}
 
-local function castWalls(ctx: any, from: Vector3, radius: number, dir: Vector3, distance: number): (number?, Vector3?)
+local function castSolids(ctx: any, from: Vector3, radius: number, dir: Vector3, distance: number): (number?, Vector3?)
 	local hit = Workspace:Spherecast(from, radius, dir * distance, ctx)
 	if hit then
 		return hit.Distance, hit.Normal
@@ -33,18 +38,18 @@ local function castWalls(ctx: any, from: Vector3, radius: number, dir: Vector3, 
 	return nil, nil
 end
 
--- Start, first wall contact and end of the bounce (disc centers). No bounce when no wall is in reach.
-function AimPreview.path(ctx: any, cast: any, from: Vector3, dir: Vector3): (Vector3, Vector3, Vector3?)
+-- Start, first contact, end of the bounce (disc centers) and the normal there. No bounce when nothing is in reach.
+function AimPreview.path(ctx: any, cast: any, from: Vector3, dir: Vector3): (Vector3, Vector3, Vector3?, Vector3?)
 	local radius, skin = Config.DiscRadius, Config.WallSkin
 	local start = DiscMath.launchPoint(ctx, from, dir, Config.ThrowOffset, radius, skin, cast)
 	local distance, normal = cast(ctx, start, radius, dir, MAX_LENGTH)
 	if not distance or not normal then
-		return start, start + dir * MAX_LENGTH, nil
+		return start, start + dir * MAX_LENGTH, nil, nil
 	end
 	local wall = start + dir * math.max(0, distance - skin)
 	local out = DiscMath.reflect(dir, normal)
 	local second = cast(ctx, wall, radius, out, BOUNCE_LENGTH)
-	return start, wall, wall + out * (second or BOUNCE_LENGTH)
+	return start, wall, wall + out * (second or BOUNCE_LENGTH), normal
 end
 
 local function newBeam(part: Part, from: Attachment, to: Attachment, transparency: NumberSequence): Beam
@@ -61,6 +66,34 @@ local function newBeam(part: Part, from: Attachment, to: Attachment, transparenc
 	beam.LightInfluence = 0
 	beam.Parent = part
 	return beam
+end
+
+-- A ring of short beams that lies flat on whatever the disc will touch.
+local function newRing(part: Part): { Beam }
+	local corners: { Attachment } = {}
+	for i = 1, RING_SIDES do
+		local corner = Instance.new("Attachment")
+		corner.Parent = part
+		corners[i] = corner
+	end
+	local ring: { Beam } = {}
+	for i = 1, RING_SIDES do
+		local side = newBeam(part, corners[i], corners[i % RING_SIDES + 1], NumberSequence.new(0.25))
+		side.FaceCamera = false
+		side.Width0, side.Width1 = RING_WIDTH, RING_WIDTH
+		ring[i] = side
+	end
+	return ring
+end
+
+-- `at` looks away from the surface.
+local function placeRing(shown: View, at: CFrame)
+	for i, side in shown.ring do
+		local angle = i / RING_SIDES * 2 * math.pi
+		local corner = side.Attachment0 :: Attachment
+		-- A beam lies across the Z axis of its attachments: Z out of the surface, X along the ring.
+		corner.CFrame = at * CFrame.Angles(0, 0, angle) * CFrame.new(0, RING_SIZE / 2, 0) * CFrame.Angles(0, math.pi, 0)
+	end
 end
 
 local function getFolder(): Instance
@@ -94,8 +127,9 @@ local function build(): View
 	local built: View = {
 		part = part,
 		points = points,
-		line = newBeam(part, points[1], points[2], NumberSequence.new(LINE_TRANSPARENCY)),
-		bounce = newBeam(part, points[2], points[3], NumberSequence.new(LINE_TRANSPARENCY, 1)),
+		line = newBeam(part, points[1], points[2], LINE_FADE),
+		bounce = newBeam(part, points[2], points[3], BOUNCE_FADE),
+		ring = newRing(part),
 	}
 	part.Parent = getFolder()
 	return built
@@ -106,13 +140,20 @@ local function clear()
 		view.part:Destroy()
 		view = nil
 	end
-	paramsWalls = nil
+	paramsArena = nil
+end
+
+local function show(shown: View, line: boolean, bounce: boolean)
+	shown.line.Enabled = line
+	shown.bounce.Enabled = bounce
+	for _, side in shown.ring do
+		side.Enabled = bounce
+	end
 end
 
 local function hide()
 	if view then
-		view.line.Enabled = false
-		view.bounce.Enabled = false
+		show(view, false, false)
 	end
 end
 
@@ -122,12 +163,9 @@ function AimPreview.update(match: Folder?, _slot: number?, root: BasePart?, dir:
 		return
 	end
 	local arena = Arena.model(match)
-	local walls = arena and arena:FindFirstChild("Walls")
-	local discY = match:GetAttribute("DiscY")
 	if
-		not walls
+		not arena
 		or not root
-		or type(discY) ~= "number"
 		or match:GetAttribute("Phase") ~= "Round"
 		or root:GetAttribute("KO") == true
 		or not Abilities.hasDisc()
@@ -136,9 +174,9 @@ function AimPreview.update(match: Folder?, _slot: number?, root: BasePart?, dir:
 		return
 	end
 
-	if walls ~= paramsWalls then
-		paramsWalls = walls
-		params.FilterDescendantsInstances = { walls }
+	if arena ~= paramsArena then
+		paramsArena = arena
+		params.FilterDescendantsInstances = { arena }
 	end
 	local current = view
 	if not current or not current.part.Parent then
@@ -147,16 +185,14 @@ function AimPreview.update(match: Folder?, _slot: number?, root: BasePart?, dir:
 	end
 	local shown = current :: View
 
-	local from = Vector3.new(root.Position.X, discY, root.Position.Z)
-	local start, wall, last = AimPreview.path(params, castWalls, from, dir)
-	local down = Vector3.new(0, FLOOR_GAP - Config.DiscHeight, 0)
-	shown.part.CFrame = CFrame.new(start + down)
+	local start, wall, last, normal = AimPreview.path(params, castSolids, root.Position + Config.Hand, dir)
+	shown.part.CFrame = CFrame.new(start)
 	shown.points[2].Position = wall - start
-	if last then
+	if last and normal then
 		shown.points[3].Position = last - start
+		placeRing(shown, CFrame.lookAlong(wall - start - normal * (Config.DiscRadius - RING_GAP), normal))
 	end
-	shown.line.Enabled = true
-	shown.bounce.Enabled = last ~= nil
+	show(shown, true, last ~= nil)
 end
 
 return AimPreview

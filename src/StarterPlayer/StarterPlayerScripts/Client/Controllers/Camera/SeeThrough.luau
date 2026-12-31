@@ -4,17 +4,19 @@
 
 -- How see-through things get. Discs still bounce off the wall, so it stays readable as glass: its foot on the floor and
 -- its upper edge mark where it stands. The rest that hangs on it would cover my body.
-local WALL = 0.65
-local PILLAR = 0.55 -- pillars and walls inside: only their sides show where they end
+local WALL = 0.78
+local PILLAR = 0.7 -- pillars and walls inside: only their sides show where they end
 local FOOT = 0.5
 local EDGE = 0.4
 local DECOR = 1
+local PROP = 0.65 -- furniture: discs bounce off it, so its shape stays readable
 local MARGIN = 0.3 -- studs around a wall that count as the wall. My shoulder never comes this close to one.
 local RATE = 10 -- share of the change per second
 local OWN = 1.2 -- a decoration this close to a wall, seen from above, hangs on it
+local BESIDE = 10 -- and what stands behind an outer wall, up to this far past its ends
 local FLOOR = 0.2 -- decorations with a lower center lie on the floor and stay
 
-export type Wall = { cframe: CFrame, half: Vector3, out: Vector3?, value: number }
+export type Wall = { cframe: CFrame, half: Vector3, out: Vector3?, value: number, reach: number, prop: boolean? }
 type Piece = { part: any, top: number, owners: { Wall } }
 
 local SeeThrough = {}
@@ -53,8 +55,13 @@ end
 
 -- A decoration belongs to the walls it hangs on, and to an outer wall when it stands behind it.
 function SeeThrough.owns(wall: Wall, position: Vector3): boolean
-	if wall.out and (position - wall.cframe.Position):Dot(wall.out) > -1.5 then
-		return true
+	local away = position - wall.cframe.Position
+	if wall.out and away:Dot(wall.out) > -1.5 then
+		-- Long sides are cut into pieces, each with its own stretch.
+		return math.abs(away:Dot(wall.out:Cross(Vector3.yAxis))) <= math.max(wall.half.X, wall.half.Z) + BESIDE
+	end
+	if math.max(math.abs(away.X), math.abs(away.Z)) > wall.reach + OWN then
+		return false -- cheap test first: a large map has a few hundred walls and thousands of parts
 	end
 	-- Pillars lie on their side, so the box is measured in world axes around its own flat turn.
 	local delta = wall.cframe:PointToObjectSpace(Vector3.new(position.X, wall.cframe.Position.Y, position.Z))
@@ -89,16 +96,15 @@ local function read(model: Instance)
 	solid()
 	table.clear(walls)
 	table.clear(pieces)
-	local folder = model:FindFirstChild("Walls")
-	if not folder then
-		return
-	end
 	local parts: { BasePart } = {}
 	local middle = Vector3.zero
-	for _, part in folder:GetChildren() do
-		if part:IsA("BasePart") then
-			table.insert(parts, part)
-			middle += part.Position
+	for _, name in { "Walls", "Raised" } do -- decks and ramps can stand behind my back like walls
+		local folder = model:FindFirstChild(name)
+		for _, part in if folder then folder:GetChildren() else {} do
+			if part:IsA("BasePart") then
+				table.insert(parts, part)
+				middle += part.Position
+			end
 		end
 	end
 	middle /= math.max(1, #parts)
@@ -109,20 +115,30 @@ local function read(model: Instance)
 			local normal = if half.X < half.Z then part.CFrame.RightVector else part.CFrame.LookVector
 			out = if (part.Position - middle):Dot(normal) > 0 then normal else -normal
 		end
-		local wall: Wall = { cframe = part.CFrame, half = half, out = out, value = 0 }
+		local wall: Wall = {
+			cframe = part.CFrame,
+			half = half,
+			out = out,
+			value = 0,
+			reach = half.Magnitude,
+			prop = part.Transparency >= 1,
+		}
 		table.insert(walls, wall)
 		table.insert(pieces, { part = part, top = if out then WALL else PILLAR, owners = { wall } })
 	end
-	for _, part in model:GetDescendants() do
-		if part:IsA("BasePart") and part.Position.Y > FLOOR and not part:IsDescendantOf(folder) then
+	local decor = model:FindFirstChild("Decor")
+	for _, part in if decor then decor:GetDescendants() else {} do
+		if part:IsA("BasePart") and part.Position.Y > FLOOR and string.sub(part.Name, 1, 7) ~= "Ceiling" then
 			local owners: { Wall } = {}
+			local top = topOf(part.Name)
 			for _, wall in walls do
 				if SeeThrough.owns(wall, part.Position) then
 					table.insert(owners, wall)
+					top = if wall.prop then math.min(top, PROP) else top
 				end
 			end
 			if #owners > 0 then
-				table.insert(pieces, { part = part, top = topOf(part.Name), owners = owners })
+				table.insert(pieces, { part = part, top = top, owners = owners })
 			end
 		end
 	end
@@ -159,8 +175,14 @@ function SeeThrough.update(from: Vector3?, to: Vector3?, dt: number, body: Vecto
 		read(arena)
 	end
 	local changed = false
+	local far = (to - from).Magnitude + 4 -- the body stands about a shoulder's width from `from`
 	for _, wall in walls do
-		local hides = SeeThrough.blocks(wall, from, to) or (body ~= nil and SeeThrough.blocks(wall, body, to))
+		local near = (wall.cframe.Position - to).Magnitude <= wall.reach + far
+		if not near and wall.value == 0 then
+			continue
+		end
+		local hides = near
+			and (SeeThrough.blocks(wall, from, to) or (body ~= nil and SeeThrough.blocks(wall, body, to)))
 		local target = if hides then 1 else 0
 		if wall.value ~= target then
 			local step = math.min(math.abs(target - wall.value), RATE * dt)

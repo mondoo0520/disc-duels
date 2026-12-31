@@ -45,6 +45,8 @@ local LEAVE_KEY = Enum.KeyCode.DPadDown
 export type View = {
 	visible: boolean,
 	queue: string, -- "" hides the strip
+	start: string, -- seconds before a duel in the middle of the screen, "" hides them
+	startNote: string,
 	ask: boolean,
 	dock: boolean,
 }
@@ -126,6 +128,36 @@ local function buildQueue(gui: Instance)
 	return { frame = strip, label = label, cancel = cancel }
 end
 
+-- The last seconds before a duel, big and in the middle of the screen. Without a panel, so my character stays in view.
+local function buildStart(gui: Instance)
+	local group = Kit.group(gui, "Start", { Visible = false })
+	Kit.place(group, {
+		pc = { 0.5, 0.5, 0, 0, 560, 330 },
+		tablet = { 0.5, 0.5, 0, 0, 420, 250 },
+		phone = { 0.5, 0.5, 0, 0, 340, 206 },
+	})
+	local function line(name: string, textSize: number, y: number, height: number): TextLabel
+		local label = Kit.label(group, name, textSize, {
+			Position = UDim2.fromScale(0, y),
+			Size = UDim2.fromScale(1, height),
+		})
+		Kit.edge(label)
+		Kit.fit(label, Kit.textSize(textSize))
+		return label
+	end
+	local title = line("Title", TEXT.Title, 0, 0.14)
+	title.Text = "게임 시작까지"
+	local number = line("Number", 160, 0.14, 0.46)
+	local note = line("Note", TEXT.Strong, 0.61, 0.12)
+	local cancel = Kit.newButton(group, "Cancel", "취소", "Second")
+	cancel.button.AnchorPoint = Vector2.new(0.5, 1)
+	cancel.button.Position = UDim2.fromScale(0.5, 1)
+	Kit.onLayout(group, function()
+		cancel.button.Size = UDim2.fromOffset(CANCEL_WIDTH + 30, Kit.touch(ROW))
+	end)
+	return { frame = group, title = title, number = number, note = note, cancel = cancel }
+end
+
 local function buildAsk(gui: ScreenGui)
 	local strip = Kit.panel(gui, "BotOffer", { Visible = false, BackgroundTransparency = STRIP_TRANSPARENCY })
 	Kit.place(strip, {
@@ -184,13 +216,16 @@ function LobbyHud.build(parent: Instance)
 	local top = Kit.newScreen("LobbyTop", 8, Enum.ScreenInsets.TopbarSafeInsets)
 	local below = Kit.newScreen("LobbyBelow", 8, Enum.ScreenInsets.CoreUISafeInsets)
 	local menu = Kit.newScreen("LobbyMenu", 8, Enum.ScreenInsets.CoreUISafeInsets)
+	local center = Kit.newScreen("LobbyStart", 9)
 	local stats = buildStats(top)
 	local refs = {
 		top = top,
 		below = below,
 		menu = menu,
+		center = center,
 		stats = stats,
 		queue = buildQueue(top),
+		start = buildStart(center),
 		ask = buildAsk(below),
 		dock = Dock.build(menu),
 	}
@@ -206,6 +241,7 @@ function LobbyHud.build(parent: Instance)
 	top.Parent = parent
 	below.Parent = parent
 	menu.Parent = parent
+	center.Parent = parent
 	fit()
 	return refs
 end
@@ -226,7 +262,9 @@ end
 -- A gamepad has no pointer in the lobby, so both answers also have a key.
 function LobbyHud.drawKeys(refs: any, input: Enum.PreferredInput)
 	local pad = input == Enum.PreferredInput.Gamepad
-	refs.queue.cancel.set(if pad then "취소 (↓)" else "취소")
+	for _, group in { refs.queue, refs.start } do
+		group.cancel.set(if pad then "취소 (↓)" else "취소")
+	end
 	refs.ask.fill.set(if pad then "봇과 하기 (↑)" else "봇과 하기")
 end
 
@@ -234,6 +272,7 @@ function LobbyHud.draw(refs: any, view: View)
 	local queue, ask = view.queue ~= "", view.ask
 	refs.top.Enabled = view.visible
 	refs.below.Enabled = view.visible
+	refs.center.Enabled = view.visible
 	if refs.menu.Enabled ~= view.dock then
 		if not view.dock and Kit.holdsSelection(refs.menu) then
 			GuiService.SelectedObject = nil
@@ -247,6 +286,18 @@ function LobbyHud.draw(refs: any, view: View)
 	if refs.queue.frame.Visible ~= queue then
 		refs.queue.frame.Visible = queue
 	end
+	local starts = view.start ~= ""
+	if starts and refs.start.number.Text ~= view.start then
+		refs.start.number.Text = view.start
+		refs.start.title.Visible = tonumber(view.start) ~= nil
+		Kit.popIn(refs.start.number)
+	end
+	if starts and refs.start.note.Text ~= view.startNote then
+		refs.start.note.Text = view.startNote
+	end
+	if refs.start.frame.Visible ~= starts then
+		refs.start.frame.Visible = starts
+	end
 	if refs.ask.frame.Visible ~= ask then
 		refs.ask.frame.Visible = ask
 		if ask then
@@ -255,16 +306,20 @@ function LobbyHud.draw(refs: any, view: View)
 	end
 end
 
+-- Seconds until the duel of this pad, for the middle of the screen. "" while it does not start.
+function LobbyHud.startText(pad: Instance): string
+	if PadInfo.state(pad) ~= "Starting" then
+		return ""
+	end
+	local seconds = PadInfo.seconds(pad)
+	return if seconds and seconds > 0 then tostring(seconds) else "시작!"
+end
+
 -- Text of the waiting strip, or "" when the pad is not collecting people.
 -- The number comes early: a narrow strip cuts the end off.
 function LobbyHud.queueText(pad: Instance, waited: number): string
 	local state, label = PadInfo.state(pad), PadInfo.label(pad)
-	if state == "Starting" then
-		local seconds = PadInfo.seconds(pad)
-		return if seconds and seconds > 0
-			then string.format("%d초 뒤 시작 · %s", seconds, label)
-			else "곧 시작 · " .. label
-	elseif state == "Waiting" then
+	if state == "Waiting" then
 		local people, slots = PadInfo.people(pad)
 		local mode = if slots > 2 then string.format("%s %d/%d", label, people, slots) else label
 		local seconds = math.floor(waited)
@@ -278,7 +333,7 @@ end
 -- ---------------------------------------------------------------- state
 
 local started = false
-local view: View = { visible = true, queue = "", ask = false, dock = true }
+local view: View = { visible = true, queue = "", start = "", startNote = "", ask = false, dock = true }
 local currentPad: Instance? = nil
 local steppedAt = 0
 local left = false -- pressed cancel: stay quiet until the character steps off
@@ -318,9 +373,11 @@ local function update(refs: any)
 	if pad and not left then
 		local filling = PadInfo.state(pad) == "Waiting" and now < askMutedUntil and filled
 		view.queue = if filling then FILL_TEXT .. PadInfo.label(pad) else LobbyHud.queueText(pad, now - steppedAt)
+		view.start, view.startNote = LobbyHud.startText(pad), PadInfo.label(pad)
 		view.ask = PadInfo.state(pad) == "Waiting" and pad:GetAttribute("OfferBots") == true and now >= askMutedUntil
 	else
 		view.queue = ""
+		view.start = ""
 		view.ask = false
 	end
 	view.dock = view.visible and not Windows.anyOpen()
@@ -335,8 +392,12 @@ local function update(refs: any)
 	end
 end
 
+local function isWaiting(): boolean
+	return view.queue ~= "" or view.start ~= ""
+end
+
 local function onCancel()
-	if view.queue ~= "" and request("Leave") then
+	if isWaiting() and request("Leave") then
 		left = true
 	end
 end
@@ -351,7 +412,7 @@ end
 local function setUpKeys()
 	local function isOn(): boolean
 		-- In a window the direction pad moves the selection.
-		return view.queue ~= "" and not Windows.anyOpen()
+		return isWaiting() and not Windows.anyOpen()
 	end
 	UiKeys.onPressed({ FILL_KEY }, isOn, onFill)
 	UiKeys.onPressed({ LEAVE_KEY }, isOn, onCancel)
@@ -402,6 +463,7 @@ function LobbyHud.start()
 		end)
 	end
 	refs.queue.cancel.onPress(onCancel)
+	refs.start.cancel.onPress(onCancel)
 	refs.ask.fill.onPress(onFill)
 	refs.ask.wait.onPress(function()
 		askMutedUntil = math.huge -- until the character steps off

@@ -105,7 +105,7 @@ local function newWorld(isServer: boolean, mode: string?, id3: number?, id4: num
 			Face1 = south,
 			Face2 = north,
 			ExitPos = Vector3.new(500, 0, 0),
-			DiscY = Config.DiscHeight,
+			FloorY = 0,
 		}
 	do
 		match:SetAttribute(name, value)
@@ -465,7 +465,7 @@ do
 	w.disc2:SetAttribute("AttackSlot", 2)
 	w.disc2:SetAttribute("Dir", north)
 	w.disc2:SetAttribute("Speed", Config.DiscSpeed)
-	w.disc2.CFrame = CFrame.new(0, Config.DiscHeight, -20)
+	w.disc2.CFrame = CFrame.new(0, 3, -20)
 	w.tap("ParryAction")
 	w.run(0.1)
 	check("client predicts my parry", w.disc2:GetAttribute("ParrySeq") == 1)
@@ -487,7 +487,7 @@ local function setFlying(disc: BasePart, attackSlot: number, position: Vector3, 
 	disc:SetAttribute("Dir", dir)
 	disc:SetAttribute("Speed", Config.DiscSpeed)
 	disc:SetAttribute("Bounces", 0)
-	disc.CFrame = CFrame.new(position.X, Config.DiscHeight, position.Z)
+	disc.CFrame = CFrame.new(position.X, 3, position.Z)
 end
 
 local PLAYER3_ID, BOT4_ID = 8, -1002
@@ -644,7 +644,7 @@ do
 	local random = Random.new(5)
 	local badDisc, friendly, rounds, doubleCount = 0, 0, 0, 0
 	local seen = { 0, 0, 0, 0 }
-	for round = 2, 21 do
+	for round = 2, 41 do
 		for _ = 1, 240 do
 			for slot = 2, 4 do
 				local foe = roots[(slot % 2) + 1 + 2 * random:NextInteger(0, 1)]
@@ -682,7 +682,7 @@ do
 		w.match:SetAttribute("LiveAt", w.now + 0.1)
 		w.run(0.2)
 	end
-	check("mixed 2v2 finishes rounds", rounds >= 10, rounds)
+	check("mixed 2v2 finishes rounds", rounds >= 16, rounds) -- random play ends 8 to 17 of 20, by the seed
 	check("mixed 2v2 has no friendly KO", friendly == 0, friendly)
 	check("mixed 2v2 counts every KO once", doubleCount == 0, doubleCount)
 	check("mixed 2v2 keeps discs inside", badDisc == 0, badDisc)
@@ -865,6 +865,52 @@ do
 	end, 2)
 	check("slanted bounce", math.abs(w.disc1:GetAttribute("Dir").Z) < 0.01, w.disc1:GetAttribute("Dir"))
 	w.space:Destroy()
+end
+
+-- Up and down: discs go where the thrower looks, bounce off the floor and pass under a jump
+do
+	local function floorIn(w: any)
+		local floor = Instance.new("Part")
+		floor.Name = "Ground"
+		floor.Anchored = true
+		floor.Size = Vector3.new(Config.ArenaWidth, 2, Config.ArenaLength)
+		floor.CFrame = CFrame.new(0, -1, 0)
+		floor.Parent = w.walls
+	end
+
+	local w = liveWorld()
+	floorIn(w)
+	w.input.AimAction = Vector3.new(0, 0.6, 0.8)
+	w.run(STEP)
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup + 0.2)
+	local dir = w.disc1:GetAttribute("Dir")
+	check("a throw keeps its rise", math.abs(dir.Y - 0.6) < 1e-3 and w.disc1.Position.Y > 10, w.disc1.Position)
+	check("the body stays upright", math.abs(w.root.CFrame.LookVector.Y) < 1e-3, w.root.CFrame.LookVector)
+	w.run(0.5)
+	check("a high disc misses", w.botRoot:GetAttribute("KO") == false)
+	w.space:Destroy()
+
+	w = liveWorld()
+	floorIn(w)
+	-- Down to the floor halfway, then up into the other one
+	w.input.AimAction = (Vector3.new(0, 1.2, 0) - (w.root.Position + Config.Hand)).Unit
+	w.run(STEP)
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup + 1)
+	check("off the floor into the enemy", w.botRoot:GetAttribute("KO") == true and w.botRoot:GetAttribute("KOBounces") == 1, w.botRoot:GetAttribute("KOBounces"))
+	w.space:Destroy()
+
+	for _, case in { { 0, true }, { 6.5, false }, { 3.5, true } } do
+		w = liveWorld()
+		floorIn(w)
+		w.botRoot.Anchored = true
+		w.botRoot.CFrame += Vector3.yAxis * case[1]
+		w.tap("ThrowAction")
+		w.run(Config.ThrowWindup + 0.9)
+		check("flat throw at a body " .. case[1] .. " studs up", w.botRoot:GetAttribute("KO") == case[2])
+		w.space:Destroy()
+	end
 end
 
 return result

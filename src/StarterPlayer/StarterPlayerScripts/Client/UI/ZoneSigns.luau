@@ -1,6 +1,6 @@
 --!strict
--- Names of the lobby zones, on the way before their gates (contract 18.4), for phones only: there the boards on the
--- gates are too small to read from the spawn. These keep their size on the screen and go away close to a gate.
+-- Names of the lobby zones, over the boards on their gates (contract 18.4), for the way there: from the spawn the
+-- boards themselves are small. They stay readable from far away and go away close to a gate.
 -- Data: parts under Workspace.Lobby.Zones with the attributes Label, Note and Color.
 
 local Players = game:GetService("Players")
@@ -12,10 +12,11 @@ local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForCh
 local POLL = 0.2
 local NEAR = 62 -- studs from the eye: hidden closer than this
 local MAX_DISTANCE = 400 -- not drawn from the arenas
-local SIZE = Vector2.new(108, 38)
+-- Studs, so a sign belongs to its gate, plus pixels, so it stays readable far away and on a phone.
+local STUDS = Vector2.new(10, 3.5)
+local PIXELS = Vector2.new(74, 26)
 
 local ZoneSigns = {}
-local onPhone = false
 
 local function text(parent: Instance, name: string, y: number, height: number, color: Color3): TextLabel
 	return Kit.label(parent, name, Kit.TEXT.Body, {
@@ -34,7 +35,8 @@ function ZoneSigns.build(parent: Instance, zone: BasePart): BillboardGui
 	gui.LightInfluence = 0
 	gui.MaxDistance = MAX_DISTANCE
 	gui.Adornee = zone
-	gui.Size = UDim2.fromOffset(SIZE.X, SIZE.Y)
+	gui.Size = UDim2.new(STUDS.X, PIXELS.X, STUDS.Y, PIXELS.Y)
+	gui.SizeOffset = Vector2.new(0, 0.5) -- stands on its marker, so it never hangs down over the board
 
 	local color = zone:GetAttribute("Color")
 	local back = Kit.make("Frame", gui, {
@@ -51,9 +53,7 @@ function ZoneSigns.build(parent: Instance, zone: BasePart): BillboardGui
 	Kit.round(front, UDim.new(0.2, 0))
 	text(front, "Title", 0.06, 0.52, Kit.COLOR.Text).Text = tostring(zone:GetAttribute("Label") or zone.Name)
 	text(front, "Note", 0.6, 0.3, Kit.COLOR.Sub).Text = tostring(zone:GetAttribute("Note") or "")
-	Kit.onLayout(back, function(device: string)
-		onPhone = device == "phone"
-	end)
+
 	gui.Parent = parent
 	return gui
 end
@@ -79,7 +79,7 @@ function ZoneSigns.start()
 	end
 	while true do
 		local camera = Workspace.CurrentCamera
-		local wanted = onPhone and Arena.current() == nil
+		local wanted = Arena.current() == nil
 		for zone, gui in views do
 			if zone.Parent ~= zones then
 				views[zone] = nil

@@ -22,13 +22,15 @@ local SHOULDER_RIGHT = 2.2
 local SHOULDER_UP = 0.8
 local DISTANCE = 11 -- fixed zoom during a match
 local BLEND_TIME = 0.25 -- moving in and out of the shoulder view
-local ROUND_PITCH = math.rad(-9) -- puts the center of the screen on the far side of the arena
+local ROUND_PITCH = math.rad(-1.5) -- puts the crosshair on the body of somebody on the far side: discs go where it points
+local LOBBY_PITCH = math.rad(-3.5) -- the signs over the gates stay clear of the bar at the top of a phone
 local FACE_TIMEOUT = 2
 local SPAWN_RADIUS = 8 -- closer than this the root has been moved to its spawn
 local HOME_TIMEOUT = 4 -- after a match the view waits this long for the character to reach the lobby
 local HOME_RADIUS = 12 -- same as Config.ExitRadius
 local CAST_RADIUS = 0.5
 local CAST_SKIN = 0.05
+local STAND_REACH = 12 -- studs below my head to look for the deck I stand on or jumped from
 local RECOVER_RATE = 8 -- how fast the camera backs off again after the floor pushed it in
 -- Looking up, the floor pushes the camera onto my own back. The body turns see-through before it covers the arena.
 local BODY_NEAR, BODY_FAR = 4, 8.5 -- studs from the camera to the pivot: fully faded .. solid
@@ -111,8 +113,12 @@ local ownBody: Blocker? = nil -- my character while it is faded
 
 local wallParams = RaycastParams.new()
 wallParams.FilterType = Enum.RaycastFilterType.Include
+wallParams.RespectCanCollide = true -- not the parts that only stop discs
 local floorParams = RaycastParams.new()
 floorParams.FilterType = Enum.RaycastFilterType.Include
+local raisedParams = RaycastParams.new() -- decks and ramps
+raisedParams.FilterType = Enum.RaycastFilterType.Include
+local onRaised = false -- what I stand on must not swallow the camera; a deck behind my back turns see-through
 local paramsArena: Instance? = nil
 
 type Shake = { strength: number, startedAt: number, duration: number }
@@ -222,9 +228,10 @@ local function castArena(from: Vector3, move: Vector3): number
 	return castWith(wallParams, from, move)
 end
 
--- The same behind my back in a fight: only the floor stops it.
+-- The same behind my back in a fight: only the floor, the ceiling and the deck or ramp under my feet stop it.
 local function castFloor(from: Vector3, move: Vector3): number
-	return castWith(floorParams, from, move)
+	local free = castWith(floorParams, from, move)
+	return if onRaised then math.min(free, castWith(raisedParams, from, move)) else free
 end
 
 local function setArena(arena: Instance?)
@@ -234,9 +241,22 @@ local function setArena(arena: Instance?)
 		wallParams.FilterDescendantsInstances = if arena then { arena } else {}
 		SeeThrough.setArena(arena)
 	end
-	-- The floor may stream in after the arena itself.
-	if floorParams.FilterDescendantsInstances[1] ~= floor then
-		floorParams.FilterDescendantsInstances = if floor then { floor } else {}
+	local ceiling = arena and arena:FindFirstChild("Ceiling")
+	-- Both may stream in after the arena itself.
+	local known = floorParams.FilterDescendantsInstances
+	if known[1] ~= (floor or ceiling) or known[2] ~= (if floor then ceiling else nil) then
+		local list: { Instance } = {}
+		if floor then
+			table.insert(list, floor)
+		end
+		if ceiling then
+			table.insert(list, ceiling)
+		end
+		floorParams.FilterDescendantsInstances = list
+	end
+	local raised = arena and arena:FindFirstChild("Raised")
+	if raisedParams.FilterDescendantsInstances[1] ~= raised then
+		raisedParams.FilterDescendantsInstances = if raised then { raised } else {}
 	end
 end
 
@@ -257,8 +277,8 @@ function Camera.shoulder(
 	return pivot, distance, (castBack or cast)(pivot, -base.LookVector * distance)
 end
 
--- Same orbit, but looking along `face` with the round-start pitch. Nil when `face` is unusable.
-function Camera.facing(base: CFrame, focus: Vector3, face: any): CFrame?
+-- Same orbit, but looking along `face`, at the round-start pitch unless told otherwise. Nil when `face` is unusable.
+function Camera.facing(base: CFrame, focus: Vector3, face: any, wanted: number?): CFrame?
 	if typeof(face) ~= "Vector3" then
 		return nil
 	end
@@ -267,7 +287,8 @@ function Camera.facing(base: CFrame, focus: Vector3, face: any): CFrame?
 	if length < 0.1 or length == math.huge then
 		return nil
 	end
-	local look = flat / length * math.cos(ROUND_PITCH) + Vector3.yAxis * math.sin(ROUND_PITCH)
+	local pitch = wanted or ROUND_PITCH
+	local look = flat / length * math.cos(pitch) + Vector3.yAxis * math.sin(pitch)
 	return CFrame.lookAlong(focus - look * (base.Position - focus).Magnitude, look)
 end
 
@@ -560,7 +581,7 @@ function Camera.turnTo(face: Vector3)
 	if not camera or weight > 0 or camera.CameraType ~= Enum.CameraType.Custom then
 		return
 	end
-	local view = Camera.facing(camera.CFrame, camera.Focus.Position, face)
+	local view = Camera.facing(camera.CFrame, camera.Focus.Position, face, LOBBY_PITCH)
 	if view then
 		apply(camera, view)
 	end
@@ -603,7 +624,7 @@ local function step(dt: number)
 			local delta = root.Position - homePos
 			if Vector3.new(delta.X, 0, delta.Z).Magnitude <= HOME_RADIUS then
 				homeUntil = 0
-				local view = Camera.facing(camera.CFrame, camera.Focus.Position, homeFace)
+				local view = Camera.facing(camera.CFrame, camera.Focus.Position, homeFace, LOBBY_PITCH)
 				if view then
 					apply(camera, view)
 				end
@@ -637,6 +658,7 @@ local function step(dt: number)
 		base += offset
 		focus += offset
 	end
+	onRaised = Workspace:Raycast(focus, Vector3.new(0, -STAND_REACH, 0), raisedParams) ~= nil
 	local pivot, distance, allowed = Camera.shoulder(base, focus, weight, castArena, castFloor)
 	pull = math.max(distance - allowed, pull * math.exp(-RECOVER_RATE * dt))
 	local behind = math.max(0, distance - pull)
@@ -656,6 +678,15 @@ function Camera.start()
 		return
 	end
 	started = true
+	-- The first look at the lobby is the same as after a match.
+	task.spawn(function()
+		local character = player.Character or player.CharacterAdded:Wait()
+		local root = character:WaitForChild("HumanoidRootPart", 10) :: BasePart?
+		if root and not homeMatch then
+			homePos, homeFace = root.Position, root.CFrame.LookVector
+			homeUntil = os.clock() + HOME_TIMEOUT
+		end
+	end)
 	RunService:BindToRenderStep(STEP_NAME, Enum.RenderPriority.Camera.Value + 1, step)
 end
 

@@ -40,7 +40,7 @@ local SOUNDS: { [string]: SoundDef } = {
 	},
 }
 
--- Volume over distance in studs. The arena is about 95 studs corner to corner.
+-- Volume over distance in studs. What is far away on a large map stays quiet: only a fight close by is loud.
 local ATTENUATION = { [0] = 1, [15] = 0.95, [35] = 0.65, [60] = 0.42, [110] = 0.15, [200] = 0 }
 local GO_PITCH = 1.6
 local MIN_GAP = 0.035 -- two frames at 60 fps

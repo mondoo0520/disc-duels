@@ -30,7 +30,7 @@ while leftover do
 end
 
 local R, SKIN, STEP = Config.DiscRadius, Config.WallSkin, 1 / Config.StepHz
-local Y = Config.DiscHeight
+local Y = 3 -- a flat throw
 local HALF_X, HALF_Z = Config.ArenaWidth / 2, Config.ArenaLength / 2
 local MANY = 1e6 -- bounce limit that never ends a flight
 local east = Vector3.new(1, 0, 0)
@@ -114,14 +114,14 @@ do
 	block(10, 0, 20, 2, 45)
 	local _, dir, bounces = advance(Vector3.new(0, Y, 0), east, 15, 0, 3)
 	check("45 degree wall turns the disc 90 degrees", bounces == 1 and math.abs(dir.X) < 1e-3, dir)
-	check("slanted bounce stays level", dir.Y == 0 and math.abs(dir.Magnitude - 1) < 1e-4, dir)
+	check("slanted bounce stays level", math.abs(dir.Y) < 1e-4 and math.abs(dir.Magnitude - 1) < 1e-4, dir)
 	space:Destroy()
 
 	newSpace()
 	pillar(10, 0, 2)
 	local pos
 	pos, dir, bounces = advance(Vector3.new(0, Y, 0), east, 10, 0, 3)
-	check("pillar head-on", bounces == 1 and dir:Dot(-east) > 0.999 and pos.Y == Y, dir)
+	check("pillar head-on", bounces == 1 and dir:Dot(-east) > 0.999 and math.abs(pos.Y - Y) < 1e-3, dir)
 	local offset = 2 -- off-center hit: the normal runs from the pillar axis to the disc center
 	local n = Vector3.new(-math.sqrt((2 + R) ^ 2 - offset ^ 2), 0, offset).Unit
 	pos, dir, bounces = advance(Vector3.new(0, Y, offset), east, 12, 0, 3)
@@ -257,21 +257,46 @@ do
 		game.StarterPlayer.StarterPlayerScripts.Client.Controllers.Camera.SeeThrough:Clone()
 	)
 	local function wallOf(part: BasePart, out: Vector3?)
-		return { cframe = part.CFrame, half = part.Size / 2, out = out, value = 0 }
+		return { cframe = part.CFrame, half = part.Size / 2, out = out, value = 0, reach = part.Size.Magnitude / 2 }
 	end
 	local pillars = ServerStorage.Arenas.Pillars
-	local south = wallOf(pillars.Walls.OuterSouth, -Vector3.zAxis)
-	local back = Vector3.new(0, 4, -38)
+	local south = wallOf(pillars.Walls.OuterSouth12, -Vector3.zAxis) -- the middle piece of the south side
+	local z = south.cframe.Z + 1 -- its inner face
+	local back = Vector3.new(0, 4, z + 2)
 	check("my back to a wall", SeeThrough.blocks(south, back, back + Vector3.new(0, 2, -11)))
 	check("the wall I face stays", not SeeThrough.blocks(south, back, back + Vector3.new(0, 2, 11)))
-	check("the wall beside me stays", not SeeThrough.blocks(south, Vector3.new(0, 4, -39.4), Vector3.new(11, 6, -39.4)))
-	local pillar = wallOf(pillars.Walls.PillarCenter)
-	check("a pillar behind me", SeeThrough.blocks(pillar, Vector3.new(0, 4, 5), Vector3.new(0, 6, -6)))
-	check("a pillar beside the view", not SeeThrough.blocks(pillar, Vector3.new(6, 4, 5), Vector3.new(6, 6, -6)))
-	check("what stands behind an outer wall goes with it", SeeThrough.owns(south, Vector3.new(20, 10, -50)))
-	check("what hangs on a wall goes with it", SeeThrough.owns(south, Vector3.new(0, 3, -40)))
+	check("the wall beside me stays", not SeeThrough.blocks(south, Vector3.new(0, 4, z + 0.6), Vector3.new(11, 6, z + 0.6)))
+	local middle = pillars.Walls.PillarCenter
+	local pillar = wallOf(middle)
+	local r = middle.Size.Y / 2
+	check("a pillar behind me", SeeThrough.blocks(pillar, Vector3.new(0, 4, r + 2), Vector3.new(0, 6, -r - 2)))
+	check("a pillar beside the view", not SeeThrough.blocks(pillar, Vector3.new(r + 2, 4, 5), Vector3.new(r + 2, 6, -6)))
+	check("what stands behind an outer wall goes with it", SeeThrough.owns(south, Vector3.new(20, 10, z - 10)))
+	check("what stands behind its neighbor stays", not SeeThrough.owns(south, Vector3.new(33, 10, z - 10)))
+	check("what hangs on a wall goes with it", SeeThrough.owns(south, Vector3.new(0, 3, z)))
 	check("the crown goes with its pillar", SeeThrough.owns(pillar, Vector3.new(0, 14, 0)))
 	check("the middle of the arena stays", not SeeThrough.owns(south, Vector3.new(0, 3, 0)))
+
+	-- The whole module on the largest map: quick to read, one wall fades, the ceiling and the far rooms stay.
+	local hospital = ServerStorage.Arenas.Hospital:Clone()
+	local startedAt = os.clock()
+	SeeThrough.setArena(hospital)
+	local from, to = Vector3.new(-90, 5.5, -158), Vector3.new(-90, 7, -168)
+	SeeThrough.update(from, to, 1, from)
+	local readTime = os.clock() - startedAt
+	local faded, ceiling, far = 0, 0, 0
+	for _, part in hospital:GetDescendants() do
+		if part:IsA("BasePart") and part.LocalTransparencyModifier > 0 then
+			faded += 1
+			ceiling += if string.sub(part.Name, 1, 7) == "Ceiling" then 1 else 0
+			far += if part.Position.Z > -120 then 1 else 0
+		end
+	end
+	check("a large map is read fast", readTime < 0.25, readTime)
+	check("the wall behind me fades", faded > 0 and faded < 40, faded)
+	check("the ceiling and other rooms stay", ceiling == 0 and far == 0, `{ceiling}, {far}`)
+	SeeThrough.setArena(nil)
+	hospital:Destroy()
 end
 
 return result

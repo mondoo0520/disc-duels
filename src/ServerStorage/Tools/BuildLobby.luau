@@ -23,11 +23,11 @@ local SPAWN_Z = 62 -- far enough back to see all five gates
 
 -- angle: degrees from straight ahead, positive to the right. start: distance of the zone from the middle.
 local ZONES = {
-	Duel1v1 = { angle = 0, start = 78, half = 33, depth = 58, color = rgb(232, 190, 60), label = "1대1", title = "1대1 결투", note = "사람과 한 판" },
-	Duel2v2 = { angle = 47, start = 70, half = 25, depth = 58, color = rgb(146, 98, 228), label = "2대2", title = "2대2 결투", note = "두 명씩 팀" },
-	Bot = { angle = -47, start = 70, half = 25, depth = 50, color = rgb(30, 160, 150), label = "봇 결투", title = "봇 결투", note = "혼자서 바로" },
-	Practice = { angle = -92, start = 70, half = 25, depth = 48, color = rgb(150, 214, 50), label = "연습장", title = "연습장", note = "받아치기 배우기" },
-	Shop = { angle = 92, start = 70, half = 25, depth = 52, color = rgb(235, 80, 200), label = "상점", title = "상점", note = "코인으로 꾸미기" },
+	Duel1v1 = { top = 39.5, angle = 0, start = 78, half = 33, depth = 58, color = rgb(232, 190, 60), label = "1대1", title = "1대1 결투", note = "사람과 한 판" },
+	Duel2v2 = { top = 34.5, angle = 47, start = 70, half = 25, depth = 58, color = rgb(146, 98, 228), label = "2대2", title = "2대2 결투", note = "두 명씩 팀" },
+	Bot = { top = 36.5, angle = -47, start = 70, half = 25, depth = 50, color = rgb(30, 160, 150), label = "봇 결투", title = "봇 결투", note = "혼자서 바로" },
+	Practice = { top = 36.5, angle = -92, start = 70, half = 25, depth = 48, color = rgb(150, 214, 50), label = "연습장", title = "연습장", note = "받아치기 배우기" },
+	Shop = { top = 28, angle = 92, start = 70, half = 25, depth = 52, color = rgb(235, 80, 200), label = "상점", title = "상점", note = "코인으로 꾸미기" },
 }
 
 ---------------------------------------------------------------------------------------------------
@@ -218,7 +218,8 @@ for name, zone in ZONES do
 		end
 	end
 
-	local marker = part(zones, name, Vector3.one, at(0, 6, -14), zone.color, M.SmoothPlastic, { Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false })
+	-- On top of the gate, where the sign with its name stands (UI.ZoneSigns).
+	local marker = part(zones, name, Vector3.one, at(0, zone.top, 2), zone.color, M.SmoothPlastic, { Transparency = 1, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false })
 	marker:SetAttribute("Label", zone.label)
 	marker:SetAttribute("Note", zone.note)
 	marker:SetAttribute("Color", zone.color)

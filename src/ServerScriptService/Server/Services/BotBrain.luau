@@ -6,9 +6,17 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local DiscMath = require(ReplicatedStorage.Simulation.DiscMath)
 
--- Distance a disc-sized sphere travels before it touches a wall, or nil when the way is free.
-export type CastWall = (from: Vector3, dir: Vector3, distance: number) -> number?
+-- Distance a disc-sized sphere travels before it touches something solid and the normal there, or nil when the way is
+-- free.
+export type CastWall = (from: Vector3, dir: Vector3, distance: number) -> (number?, Vector3?)
+-- Walking ways of the arena. BotService makes them from NavGrid. Places are where the root of a standing body would be.
+export type Ways = {
+	canWalk: (from: Vector3, to: Vector3) -> boolean, -- straight, past walls and furniture
+	route: (from: Vector3, to: Vector3) -> { Vector3 }?,
+	spot: (around: Vector3, least: number, most: number, rng: Random) -> Vector3?, -- a random free place
+}
 
 export type Level = {
 	think: number,
@@ -17,7 +25,7 @@ export type Level = {
 	parryChance: number,
 	throwDelay: number,
 	moveSpeedMul: number,
-	bankChance: number, -- throws off a side wall even though the straight line is free
+	bankChance: number, -- throws off a wall even though the straight line is free
 	dodgeChance: number, -- dashes aside after deciding not to parry
 	lead: number, -- 0..1, how much of the enemy's movement the aim may anticipate
 }
@@ -25,13 +33,12 @@ export type Level = {
 export type Snapshot = {
 	now: number, -- os.clock(), never the simulation time
 	myPos: Vector3,
-	center: Vector3, -- arena center
-	homeSign: number, -- 1 when the bot's half is on the +Z side, else -1
 	hasDisc: boolean,
-	enemyPos: Vector3?, -- nearest enemy still in the round
+	enemyPos: Vector3?, -- nearest enemy still in the round, as if it stood on the ground: a jump does not lift the aim
 	enemyVelocity: Vector3,
 	castWall: CastWall,
-	sudden: boolean?, -- sudden death: the bot leaves its half and looks for the hit
+	ways: Ways,
+	sudden: boolean?, -- sudden death: the bot comes closer and looks harder for the hit
 }
 
 -- A flying disc that can hit the bot.
@@ -47,40 +54,48 @@ type Attack = { id: number, seenAt: number, parry: boolean, dodge: boolean, done
 
 export type Memory = {
 	attacks: { [number]: Attack },
-	goal: Vector3?,
+	path: { Vector3 }?, -- places still to walk to, the last one is the goal
+	pathAt: number,
 	goalUntil: number,
+	fighting: boolean, -- the path was picked with the enemy in sight
+	slowSince: number, -- since when the bot has hardly moved, 0 while it does
+	lastPos: Vector3?,
 	throwAt: number?, -- set while the disc is in the hand
-	shot: number?, -- 0 straight, -1 or 1 off that side wall; kept until the disc has left
+	shot: Vector3?, -- direction of a throw off a wall, zero for a straight one; kept until the disc has left
 	aimOffset: number, -- degrees
 	leadScale: number,
 }
 
-local RANGE_X = Config.ArenaWidth / 2 - 4
-local MIN_DEPTH = 8 -- distance from the center line, inside the bot's own half
-local MAX_DEPTH = Config.ArenaLength / 2 - 5
--- Depth change per walk: steps up out of cover with the disc in hand, falls back without it.
-local ARMED_STEP = NumberRange.new(-12, 4)
-local UNARMED_STEP = NumberRange.new(-6, 10)
-local MIN_SIDESTEP = 6
-local KEEP_DISTANCE = 26
-local GOAL_REACHED = 2
-local GOAL_TRIES = 8
+-- Fight: the enemy is in sight and close enough. Else the bot walks up on a way around the walls.
+local FIGHT_RANGE = 62
+local NEAR, FAR = 22, 46 -- distance it likes to keep
+local SUDDEN_NEAR, SUDDEN_FAR = 12, 28
+local FIGHT_TRIES = 10
+local BACK_OFF = 12 -- never walks into the enemy
+local GOAL_REACHED = 2.5
+local HIGH_GROUND = 2.5 -- a place this far above the enemy is a better one
+local LOOK_AHEAD = 6 -- places of the path checked for a shortcut
+local STUCK_AFTER, STUCK_SPEED = 0.7, 3 -- seconds, studs per second
 -- Sudden death has to end: bots close in, look harder for a free line and aim better.
-local HUNT_TRIES = 24
-local HUNT_MARGIN = 14 -- studs beyond the bot and its enemy: from behind a cover wall the line is free
-local HUNT_GAP = 8 -- never walks into the enemy
-local HUNT_PATIENCE = 2.5 -- a blind throw costs more here than waiting for a free line
 local SUDDEN_AIM = 0.35 -- share of the aim error
 local SUDDEN_DELAY = 0.5 -- share of the wait before a throw
 local SUDDEN_SPEED = 0.9 -- slow bots walk at least this fast
 
 local DELAY_JITTER = 0.3 -- up to this share is added to throwDelay
-local THROW_PATIENCE = 1 -- waits this long for a free line, then throws anyway
+local THROW_RANGE = 80 -- beyond this a throw is a waste
+local THROW_PATIENCE = 1 -- waits this long for a free line, then throws anyway at an enemy this close
+local BLIND_RANGE = 32
+local BANK_TRIES = 12 -- directions tried for a throw off a wall
+local BANK_ANGLES = NumberRange.new(10, 80) -- degrees off the straight line
+local BANK_REACH = 100 -- studs of flight, both legs together
+local BANK_WIDTH = Config.HitRadius * 0.6
+local LOB_CHANCE = 0.35 -- tries a throw over the walls, off the ceiling, before the ones off a wall
+local LOB_REACH = 60 -- studs up to look for a ceiling
+local AIM_POINT = Vector3.new(0, 0.8, 0) -- aims a little above the root: low jumps do not clear the disc
 local THREAT_RADIUS = Config.HitRadius * 1.5
 local PARRY_LEAD = math.min(0.21, Config.ParryWindow * 0.7) -- fixed: a wider window for people must not change the bots
 local DODGE_LEAD = Config.DashTime * 1.5
 local DASH_DISTANCE = Config.DashSpeed * Config.DashTime
-local BANK_X = Config.ArenaWidth / 2 - Config.DiscRadius -- disc center when it touches a side wall
 
 local BotBrain = {}
 
@@ -101,8 +116,12 @@ end
 function BotBrain.newMemory(): Memory
 	return {
 		attacks = {},
-		goal = nil,
+		path = nil,
+		pathAt = 1,
 		goalUntil = 0,
+		fighting = false,
+		slowSince = 0,
+		lastPos = nil,
 		throwAt = nil,
 		shot = nil,
 		aimOffset = 0,
@@ -124,39 +143,68 @@ local function flatDir(from: Vector3, to: Vector3): (Vector3?, number)
 end
 
 local function isClear(s: Snapshot, from: Vector3, to: Vector3): boolean
-	local dir, distance = flatDir(from, to)
-	return dir == nil or s.castWall(from, dir, distance) == nil
-end
-
-function BotBrain.isInRange(s: Snapshot, pos: Vector3): boolean
-	local depth = (pos.Z - s.center.Z) * s.homeSign
-	local least = if s.sudden then -MAX_DEPTH else MIN_DEPTH
-	return math.abs(pos.X - s.center.X) <= RANGE_X and depth >= least and depth <= MAX_DEPTH
+	local delta = to - from
+	local distance = delta.Magnitude
+	return distance < 0.05 or s.castWall(from, delta / distance, distance) == nil
 end
 
 -- Aim ---------------------------------------------------------------------------
 
--- The target mirrored behind a side wall: a throw at this point reaches the target after one bounce.
-function BotBrain.mirror(center: Vector3, target: Vector3, side: number): Vector3
-	local wallX = center.X + side * BANK_X
-	return Vector3.new(2 * wallX - target.X, target.Y, target.Z)
+-- Whether a disc thrown this way reaches the target after one or two bounces.
+local function reaches(s: Snapshot, first: Vector3, target: Vector3): boolean
+	local pos, dir, left = s.myPos + Config.Hand, first, BANK_REACH
+	for leg = 1, 3 do
+		local distance, normal = s.castWall(pos, dir, left)
+		local length = distance or left
+		if leg > 1 and DiscMath.segmentBody(pos, pos + dir * length, target) <= BANK_WIDTH then
+			return true
+		end
+		if distance == nil or normal == nil or length < 1 then
+			return false
+		end
+		left -= length
+		if left <= 0 then
+			return false
+		end
+		pos += dir * (length - 0.05)
+		dir = DiscMath.reflect(dir, normal)
+	end
+	return false
 end
 
-local function isBankClear(s: Snapshot, target: Vector3, side: number): boolean
-	local dir, distance = flatDir(s.myPos, BotBrain.mirror(s.center, target, side))
-	if dir == nil or math.abs(dir.X) < 0.05 then
-		return false
+-- Up to the ceiling and down on the target, over whatever is in between. nil without a ceiling or a way.
+local function findLob(s: Snapshot, target: Vector3): Vector3?
+	local from = s.myPos + Config.Hand
+	local up = s.castWall(from, Vector3.yAxis, LOB_REACH)
+	if up == nil or up < 1 then
+		return nil
 	end
-	local firstLeg = (s.center.X + side * BANK_X - s.myPos.X) / dir.X
-	if firstLeg <= 1 or firstLeg >= distance then
-		return false
+	local mirrored = Vector3.new(target.X, 2 * (from.Y + up) - target.Y, target.Z)
+	local dir = DiscMath.sanitizeAim((mirrored - from).Unit, Vector3.zAxis)
+	return if reaches(s, dir, target) then dir else nil
+end
+
+-- A direction that reaches the target after one or two bounces, nil when none of the tries does.
+function BotBrain.findBank(s: Snapshot, target: Vector3, rng: Random): Vector3?
+	local straight, distance = flatDir(s.myPos, target)
+	if straight == nil then
+		return nil
 	end
-	-- Both checks stay a little off the side wall itself.
-	if s.castWall(s.myPos, dir, firstLeg - 0.5) ~= nil then
-		return false
+	local lob = if rng:NextNumber() < LOB_CHANCE then findLob(s, target) else nil
+	if lob then
+		return lob
 	end
-	local bounce = s.myPos + dir * firstLeg - Vector3.new(side * 0.1, 0, 0)
-	return isClear(s, bounce, target)
+	local climb = target.Y - (s.myPos + Config.Hand).Y
+	for try = 1, BANK_TRIES do
+		local degrees = rng:NextNumber(BANK_ANGLES.Min, BANK_ANGLES.Max) * (if try % 2 == 0 then 1 else -1)
+		local level = CFrame.Angles(0, math.rad(degrees), 0) * straight
+		-- Off a wall beside the line the way is this much longer; it climbs all along.
+		local first = (level * (distance / math.cos(math.rad(degrees))) + Vector3.yAxis * climb).Unit
+		if reaches(s, first, target) then
+			return first
+		end
+	end
+	return nil
 end
 
 local function rollAim(memory: Memory, s: Snapshot, level: Level, rng: Random)
@@ -166,102 +214,149 @@ local function rollAim(memory: Memory, s: Snapshot, level: Level, rng: Random)
 end
 
 local function predictEnemy(memory: Memory, s: Snapshot, enemyPos: Vector3): Vector3
-	local flightTime = flat(enemyPos - s.myPos).Magnitude / Config.DiscSpeed
+	local flightTime = (enemyPos - s.myPos).Magnitude / Config.DiscSpeed
 	return enemyPos + flat(s.enemyVelocity) * (flightTime * memory.leadScale)
 end
 
 local function aimAt(memory: Memory, s: Snapshot, target: Vector3): Vector3?
-	local side = memory.shot or 0
-	local point = if side == 0 then target else BotBrain.mirror(s.center, target, side)
-	local dir = flatDir(s.myPos, point)
-	if dir == nil then
-		return nil
+	local dir = memory.shot
+	if dir == nil or dir == Vector3.zero then
+		if flatDir(s.myPos, target) == nil then
+			return nil
+		end
+		dir = (target - (s.myPos + Config.Hand)).Unit
 	end
-	return flat(CFrame.Angles(0, math.rad(memory.aimOffset), 0) * dir).Unit
+	return CFrame.Angles(0, math.rad(memory.aimOffset), 0) * dir
 end
 
--- 0 for a straight throw, a side for a bank shot, nil when no way is free.
-local function chooseShot(s: Snapshot, target: Vector3, level: Level, rng: Random): number?
-	local straight = isClear(s, s.myPos, target)
+-- Zero for a straight throw, a direction for one with a bounce, nil when no way is free.
+local function chooseShot(s: Snapshot, target: Vector3, level: Level, rng: Random): Vector3?
+	local distance = (target - s.myPos).Magnitude
+	if distance > THROW_RANGE then
+		return nil
+	end
+	local straight = isClear(s, s.myPos + Config.Hand, target)
 	if level.bankChance <= 0 or (straight and rng:NextNumber() >= level.bankChance) then
-		return if straight then 0 else nil
+		return if straight then Vector3.zero else nil
 	end
-	local side = if rng:NextNumber() < 0.5 then -1 else 1
-	if isBankClear(s, target, side) then
-		return side
-	elseif isBankClear(s, target, -side) then
-		return -side
-	end
-	return if straight then 0 else nil
+	return BotBrain.findBank(s, target, rng) or (if straight then Vector3.zero else nil)
 end
 
 -- Movement ------------------------------------------------------------------------
 
--- Mostly sideways walks inside the bot's half. With the disc in hand it prefers spots that see the enemy.
-local function pickGoal(memory: Memory, s: Snapshot, rng: Random)
-	local depth = (s.myPos.Z - s.center.Z) * s.homeSign
-	local enemyPos = s.enemyPos
-	local retreatDepth: number? = nil
-	if enemyPos and flat(enemyPos - s.myPos).Magnitude < KEEP_DISTANCE then
-		local enemyDepth = (enemyPos.Z - s.center.Z) * s.homeSign
-		retreatDepth = if enemyDepth <= depth then MAX_DEPTH else MIN_DEPTH
-	end
-	local step = if s.hasDisc then ARMED_STEP else UNARMED_STEP
-	local best: Vector3? = nil
-	for _ = 1, GOAL_TRIES do
-		local x = s.center.X + rng:NextNumber(-RANGE_X, RANGE_X)
-		local wanted = retreatDepth or depth + rng:NextNumber(step.Min, step.Max)
-		local z = s.center.Z + s.homeSign * math.clamp(wanted, MIN_DEPTH, MAX_DEPTH)
-		local goal = Vector3.new(x, s.myPos.Y, z)
-		if math.abs(x - s.myPos.X) < MIN_SIDESTEP or not isClear(s, s.myPos, goal) then
-			continue
-		end
-		best = best or goal
-		if not (s.hasDisc and enemyPos) or isClear(s, goal, enemyPos) then
-			best = goal
-			break
-		end
-	end
-	memory.goal = best
-	memory.goalUntil = s.now + rng:NextNumber(0.8, 2.2)
+local function setGoal(memory: Memory, s: Snapshot, path: { Vector3 }?, seconds: number, fighting: boolean)
+	memory.path = path
+	memory.pathAt = 1
+	memory.goalUntil = s.now + seconds
+	memory.fighting = fighting
+	memory.slowSince = 0
 end
 
--- Sudden death: any spot of the arena that is free to walk to and sees the enemy. Without one it goes to the first
--- reachable spot and looks again from there, so no wall keeps it for long.
-local function pickHunt(memory: Memory, s: Snapshot, enemyPos: Vector3, rng: Random)
-	local low = math.max(math.min(s.myPos.Z, enemyPos.Z) - HUNT_MARGIN, s.center.Z - MAX_DEPTH)
-	local high = math.min(math.max(s.myPos.Z, enemyPos.Z) + HUNT_MARGIN, s.center.Z + MAX_DEPTH)
-	local best: Vector3? = nil
-	for _ = 1, HUNT_TRIES do
-		local goal = Vector3.new(s.center.X + rng:NextNumber(-RANGE_X, RANGE_X), s.myPos.Y, rng:NextNumber(low, high))
-		if
-			flat(goal - s.myPos).Magnitude < MIN_SIDESTEP
-			or flat(goal - enemyPos).Magnitude < HUNT_GAP
-			or not isClear(s, s.myPos, goal)
-		then
+-- The enemy is in sight: sidesteps at a good distance. With the disc in hand it keeps the line, without it looks for cover.
+local function pickFight(memory: Memory, s: Snapshot, enemyPos: Vector3, rng: Random)
+	local near, far = if s.sudden then SUDDEN_NEAR else NEAR, if s.sudden then SUDDEN_FAR else FAR
+	local toEnemy = flatDir(s.myPos, enemyPos) or Vector3.zAxis
+	local best: Vector3?, bestScore = nil, -math.huge
+	for _ = 1, FIGHT_TRIES do
+		local goal = s.ways.spot(s.myPos, 6, 18, rng)
+		if goal == nil or not s.ways.canWalk(s.myPos, goal) then
 			continue
 		end
-		best = best or goal
-		if isClear(s, goal, enemyPos) then
-			best = goal
-			break
+		local distance = flat(enemyPos - goal).Magnitude
+		if distance < BACK_OFF then
+			continue
 		end
-	end
-	memory.goal = best
-	memory.goalUntil = s.now + rng:NextNumber(1.2, 2.5)
-end
-
-local function walk(memory: Memory, s: Snapshot, level: Level, rng: Random): Vector3
-	local goal = memory.goal
-	if goal == nil or s.now >= memory.goalUntil or flat(goal - s.myPos).Magnitude <= GOAL_REACHED then
-		if s.sudden and s.enemyPos then
-			pickHunt(memory, s, s.enemyPos, rng)
+		local dir = flatDir(s.myPos, goal) or Vector3.zAxis
+		local sees = isClear(s, goal, enemyPos)
+		local score = rng:NextNumber(0, 0.8) - math.max(0, near - distance, distance - far) * 0.12
+		score += if math.abs(dir:Dot(toEnemy)) < 0.6 then 1 else 0
+		score += if goal.Y - enemyPos.Y >= HIGH_GROUND then 0.6 else 0
+		if s.hasDisc or s.sudden then
+			score += if sees then 2 else 0
 		else
-			pickGoal(memory, s, rng)
+			score += if sees then 0 else 1.2
 		end
-		goal = memory.goal
+		if score > bestScore then
+			best, bestScore = goal, score
+		end
 	end
-	local dir = if goal then flatDir(s.myPos, goal) else nil
+	setGoal(memory, s, if best then { best } else nil, rng:NextNumber(0.8, 2), true)
+end
+
+-- The enemy is out of sight: a way to a place near it, one that sees it if a few tries find one. Every bot of a team
+-- draws its own place, so they come from different sides.
+local function pickHunt(memory: Memory, s: Snapshot, enemyPos: Vector3, rng: Random)
+	local least, most = if s.sudden then SUDDEN_NEAR else NEAR * 0.7, if s.sudden then SUDDEN_FAR else FAR
+	local goal: Vector3? = nil
+	for _ = 1, 5 do
+		local spot = s.ways.spot(enemyPos, least, most, rng)
+		if spot then
+			goal = goal or spot
+			if isClear(s, spot, enemyPos) then
+				goal = spot
+				break
+			end
+		end
+	end
+	setGoal(memory, s, s.ways.route(s.myPos, goal or enemyPos), rng:NextNumber(2.5, 4), false)
+end
+
+local function stepAside(memory: Memory, s: Snapshot, rng: Random)
+	local spot: Vector3? = nil
+	for _ = 1, 4 do
+		spot = s.ways.spot(s.myPos, 4, 9, rng) or spot
+		if spot and s.ways.canWalk(s.myPos, spot) then
+			break
+		end
+	end
+	setGoal(memory, s, if spot then { spot } else nil, 0.7, memory.fighting)
+end
+
+local function isStuck(memory: Memory, s: Snapshot, level: Level): boolean
+	local last = memory.lastPos
+	memory.lastPos = s.myPos
+	if last == nil or memory.path == nil or flat(s.myPos - last).Magnitude > STUCK_SPEED * level.think then
+		memory.slowSince = 0
+		return false
+	end
+	if memory.slowSince == 0 then
+		memory.slowSince = s.now
+	end
+	return s.now - memory.slowSince >= STUCK_AFTER
+end
+
+local function walk(memory: Memory, s: Snapshot, level: Level, sees: boolean, rng: Random): Vector3
+	local enemyPos = s.enemyPos
+	if enemyPos == nil then
+		return Vector3.zero
+	end
+	local fights = sees and flat(enemyPos - s.myPos).Magnitude <= FIGHT_RANGE
+	local path = memory.path
+	local done = path == nil or flat(path[#path] - s.myPos).Magnitude <= GOAL_REACHED
+	if isStuck(memory, s, level) then
+		stepAside(memory, s, rng)
+	elseif done or s.now >= memory.goalUntil or fights ~= memory.fighting then
+		if fights then
+			pickFight(memory, s, enemyPos, rng)
+		else
+			pickHunt(memory, s, enemyPos, rng)
+		end
+	end
+	path = memory.path
+	if path == nil then
+		return Vector3.zero
+	end
+	-- The farthest place it can walk to in a straight line.
+	for i = math.min(#path, memory.pathAt + LOOK_AHEAD), memory.pathAt + 1, -1 do
+		if s.ways.canWalk(s.myPos, path[i]) then
+			memory.pathAt = i
+			break
+		end
+	end
+	if memory.pathAt < #path and flat(path[memory.pathAt] - s.myPos).Magnitude <= GOAL_REACHED then
+		memory.pathAt += 1
+	end
+	local dir = flatDir(s.myPos, path[memory.pathAt])
 	local speed = if s.sudden then math.max(level.moveSpeedMul, SUDDEN_SPEED) else level.moveSpeedMul
 	return if dir then dir * speed else Vector3.zero
 end
@@ -279,29 +374,35 @@ function BotBrain.think(memory: Memory, s: Snapshot, level: Level, rng: Random):
 		rollAim(memory, s, level, rng)
 	end
 
-	local move = walk(memory, s, level, rng)
 	local enemyPos = s.enemyPos
 	if enemyPos == nil then
-		return move, nil, false
+		return Vector3.zero, nil, false
 	end
-	local target = predictEnemy(memory, s, enemyPos)
+	local sees = isClear(s, s.myPos, enemyPos)
+	local move = walk(memory, s, level, sees, rng)
+	local target = predictEnemy(memory, s, enemyPos) + AIM_POINT
 	local throwAt = memory.throwAt
 	if throwAt and s.now >= throwAt and memory.shot == nil then
 		memory.shot = chooseShot(s, target, level, rng)
-		if memory.shot == nil and s.now >= throwAt + (if s.sudden then HUNT_PATIENCE else THROW_PATIENCE) then
-			memory.shot = 0
+		local isClose = flat(enemyPos - s.myPos).Magnitude <= BLIND_RANGE
+		if memory.shot == nil and isClose and s.now >= throwAt + THROW_PATIENCE then
+			memory.shot = Vector3.zero
 		end
+	end
+	if memory.shot == nil and not sees then
+		return move, if move.Magnitude > 0.05 then move.Unit else nil, false -- looks where it goes
 	end
 	local aim = aimAt(memory, s, target)
 	return move, aim, aim ~= nil and memory.shot ~= nil
 end
 
 -- Seconds until the disc is close enough to parry, or nil when its straight path misses the bot
--- or meets a wall first.
+-- or meets something solid first.
 function BotBrain.timeToReach(s: Snapshot, threat: Threat): number?
-	local offset = flat(s.myPos - threat.pos)
-	local along = offset:Dot(threat.dir)
-	if along <= 0 or threat.speed <= 0 or (offset - threat.dir * along).Magnitude > THREAT_RADIUS then
+	local ahead = threat.dir * ((s.myPos - threat.pos).Magnitude + Config.ParryRadius)
+	local off, t = DiscMath.segmentBody(threat.pos, threat.pos + ahead, s.myPos, Config.BodyLow, Config.BodyHigh)
+	local along = ahead.Magnitude * t
+	if along <= 0 or threat.speed <= 0 or off > THREAT_RADIUS then
 		return nil
 	end
 	local beforeHit = along - Config.HitRadius
@@ -313,13 +414,13 @@ end
 
 -- Sideways out of the disc's path, away from its line first. nil when neither side has room.
 local function pickDodge(s: Snapshot, threat: Threat): Vector3?
-	local side = Vector3.new(-threat.dir.Z, 0, threat.dir.X)
+	local side = DiscMath.flatUnit(Vector3.new(-threat.dir.Z, 0, threat.dir.X)) or Vector3.xAxis
 	if side:Dot(s.myPos - threat.pos) < 0 then
 		side = -side
 	end
 	for _, dir in { side, -side } do
 		local goal = s.myPos + dir * DASH_DISTANCE
-		if BotBrain.isInRange(s, goal) and isClear(s, s.myPos, goal) then
+		if s.ways.canWalk(s.myPos, goal) then
 			return dir
 		end
 	end
@@ -372,8 +473,7 @@ function BotBrain.react(
 	end
 	local dodgeDir = pickDodge(s, threat)
 	if dodgeDir then
-		memory.goal = s.myPos + dodgeDir * DASH_DISTANCE
-		memory.goalUntil = s.now + Config.DashTime * 2
+		setGoal(memory, s, { s.myPos + dodgeDir * DASH_DISTANCE }, Config.DashTime * 2, memory.fighting)
 	end
 	return false, dodgeDir
 end

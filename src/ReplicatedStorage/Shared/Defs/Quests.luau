@@ -30,7 +30,7 @@ Quests.STARTER = {
 -- Three of these every UTC day, the same for everyone.
 Quests.DAILY = {
 	{ id = "daily_parry", group = "Daily", name = "원반 받아치기 10번", desc = "결투에서도 연습장에서도 돼요", go = "Practice", goal = 10, reward = REWARD },
-	{ id = "daily_bounce", group = "Daily", name = "벽에 튕겨서 맞히기 3번", desc = "결투에서 벽에 튕긴 원반으로 상대를 맞히세요", go = "Duel1v1", goal = 3, reward = REWARD },
+	{ id = "daily_bounce", group = "Daily", name = "튕겨서 맞히기 3번", desc = "결투에서 튕긴 원반으로 상대를 맞히세요", go = "Duel1v1", goal = 3, reward = REWARD },
 	{ id = "daily_win", group = "Daily", name = "결투 3판 이기기", desc = "1대1, 2대2, 봇 결투 모두 돼요", go = "Duel1v1", goal = 3, reward = REWARD },
 	{ id = "daily_play", group = "Daily", name = "결투 5판 하기", desc = "져도 돼요. 끝까지만 하세요", go = "Duel1v1", goal = 5, reward = REWARD },
 	{ id = "daily_rounds", group = "Daily", name = "결투에서 10점 따기", desc = "라운드를 이길 때마다 1점이에요", go = "Duel1v1", goal = 10, reward = REWARD },

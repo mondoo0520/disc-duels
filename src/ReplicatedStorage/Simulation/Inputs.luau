@@ -13,7 +13,7 @@ function Inputs.read(context: Instance, name: string): any
 	return if action then action:GetState() else nil
 end
 
--- Checked horizontal aim. Falls back to where the character looks.
+-- Checked aim, a unit vector that may point up or down. Falls back to where the character looks.
 function Inputs.readAim(context: Instance, root: BasePart): Vector3
 	return DiscMath.sanitizeAim(Inputs.read(context, "AimAction"), root.CFrame.LookVector)
 end

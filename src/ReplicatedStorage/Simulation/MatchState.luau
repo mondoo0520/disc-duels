@@ -1,5 +1,5 @@
 --!strict
--- Read-only helpers for match folders (Workspace.Matches). Never yields, safe inside the simulation.
+-- Read-only helpers for match folders (Workspace.Matches) and their arenas. Never yields, safe inside the simulation.
 -- The caches hold lookups only and are checked against the live attributes on every read.
 
 local Players = game:GetService("Players")
@@ -10,6 +10,9 @@ local MAX_SLOTS = 4
 local SLOT_KEYS = { "Slot1", "Slot2", "Slot3", "Slot4" }
 local TEAM_KEYS = { "Team1", "Team2", "Team3", "Team4" }
 local EMPTY: { Folder } = {}
+-- Folders of an arena with parts that stop discs. Raised holds decks and ramps, Shell the invisible parts that only
+-- stop discs (low furniture, the net over a yard).
+local SOLID_FOLDERS = { "Floor", "Walls", "Raised", "Shell", "Ceiling" }
 
 local MatchState = {}
 MatchState.MAX_SLOTS = MAX_SLOTS
@@ -108,6 +111,16 @@ function MatchState.getDisc(match: Folder, slot: number): BasePart?
 		end
 	end
 	return nil
+end
+
+-- How many parts of an arena stop discs: the server writes it down, a client compares before it says it is ready.
+function MatchState.countSolids(arena: Instance): number
+	local count = 0
+	for _, name in SOLID_FOLDERS do
+		local folder = arena:FindFirstChild(name)
+		count += if folder then #folder:GetChildren() else 0
+	end
+	return count
 end
 
 function MatchState.teamOf(match: Folder, slot: number): number

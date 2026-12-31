@@ -2,7 +2,7 @@
 -- Logic tests for the server part: RateLimit, PadLogic, MatchRules, MatchBuilder, and whole matches of
 -- MatchService, BotService and DuelPadService in a fake world. Returns { passed, failed, messages }.
 -- In Edit: loadstring(game.ServerStorage.Tests.ServerTests.Source)()
--- The fake world is a Folder that is never parented, with its own clock, players and simulation state.
+-- The fake world is a WorldModel that is never parented (casts find nothing in it), with its own clock, players and simulation state.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -43,7 +43,9 @@ end
 local RateLimit = load("RateLimit", {})
 local PadLogic = load("PadLogic", {})
 local MatchRules = load("MatchRules", {})
-local MatchBuilder = load("MatchBuilder", { Config = Config })
+local CountSolids = { countSolids = require(ReplicatedStorage.Simulation.MatchState:Clone()).countSolids }
+local MatchBuilder = load("MatchBuilder", { Config = Config, MatchState = CountSolids })
+local NavGrid = load("NavGrid", {})
 
 -- RateLimit ------------------------------------------------------------------
 
@@ -173,6 +175,21 @@ do
 		seen[name] = true
 	end
 	check("enabled arenas only, all of them", seen.A and seen.C and not seen.B)
+	local count, repeated, last = 0, false, nil :: string?
+	for _ = 1, 3000 do
+		local name = MatchRules.pickArena({
+			{ name = "A", enabled = true },
+			{ name = "B", enabled = true, weight = 2 },
+			{ name = "C", enabled = true },
+		}, rng)
+		count += if name == "B" then 1 else 0
+		local other = MatchRules.pickArena({ { name = "A", enabled = true }, { name = "B", enabled = true } }, rng, last)
+		repeated = repeated or other == last
+		last = other
+	end
+	check("a heavy arena comes more often", math.abs(count / 3000 - 0.5) < 0.05, count)
+	check("never the same arena twice in a row", not repeated)
+	check("the only arena comes again", MatchRules.pickArena({ { name = "A", enabled = true } }, rng, "A") == "A")
 	check("no arena", MatchRules.pickArena({ { name = "B", enabled = false } }, rng) == nil)
 
 	check("winner", MatchRules.decidedWinner({ 5, 3 }, 5) == 1 and MatchRules.decidedWinner({ 2, 5 }, 5) == 2)
@@ -225,11 +242,14 @@ end
 
 -- MatchBuilder on the real arenas ----------------------------------------------
 
+local SOLID = { "Floor", "Walls", "Raised", "Shell", "Ceiling" }
+
 for _, template in ServerStorage.Arenas:GetChildren() do
 	local center = Vector3.new(800, 0, 1000)
-	local layout = MatchBuilder.arena(template, "M9", center)
+	local duel = MatchBuilder.arena(template, "M9", center, "1v1")
+	local layout = MatchBuilder.arena(template, "M9", center, "2v2")
 	local label = template.Name .. ": "
-	check(label .. "disc height", math.abs(layout.discY - Config.DiscHeight) < 0.01, layout.discY)
+	check(label .. "floor height", math.abs(layout.floorY) < 0.01, layout.floorY)
 	local fits = true
 	for slot = 1, 4 do
 		local offset = layout.spawns[slot] - center
@@ -237,9 +257,63 @@ for _, template in ServerStorage.Arenas:GetChildren() do
 		fits = fits and offset.Z * side > 0 and layout.faces[slot].Z * side < 0
 	end
 	check(label .. "teams start on their side and face the middle", fits)
+	local gap = (duel.spawns[1] - duel.spawns[2]).Magnitude
+	check(label .. "a 1v1 starts no farther apart than a 2v2", gap <= (layout.spawns[1] - layout.spawns[2]).Magnitude + 0.1, gap)
+	duel.arena:Destroy()
+	-- Both sides get the same ground: every wall has its twin after a turn of 180 degrees.
+	local walls = (layout.arena :: any).Walls:GetChildren()
+	table.move((layout.arena :: any).Raised:GetChildren(), 1, 999, #walls + 1, walls)
+	table.move((layout.arena :: any).Shell:GetChildren(), 1, 999, #walls + 1, walls)
+	local lonely = 0
+	for _, wall in walls do
+		local twin = center * 2 - wall.Position
+		local found = false
+		for _, other in walls do
+			if (Vector3.new(other.Position.X - twin.X, other.Position.Y - wall.Position.Y, other.Position.Z - twin.Z)).Magnitude < 0.1 then
+				found = (other.Size - wall.Size).Magnitude < 0.1
+				if found then
+					break
+				end
+			end
+		end
+		lonely += if found then 0 else 1
+	end
+	check(label .. "both halves are the same", lonely == 0, lonely)
+	-- Every seat stands on free floor and has a way to the other side.
+	local grid = NavGrid.of(template)
+	local ways = true
+	for slot = 1, 4 do
+		local from, to = layout.spawns[slot] - center, layout.spawns[slot % 2 + 1] - center
+		ways = ways and NavGrid.isFree(grid, from.X, from.Z) and NavGrid.route(grid, from.X, from.Z, to.X, to.Z) ~= nil
+	end
+	check(label .. "every seat has a way to the other side", ways)
+	-- Every deck and ramp can be walked to and has room on it.
+	local decks = ""
+	for _, part in (template :: any).Raised:GetChildren() do
+		local at = template:GetPivot():PointToObjectSpace(part.Position)
+		local half = part.CFrame:VectorToWorldSpace(part.Size / 2):Abs()
+		local room = 0
+		for x = at.X - half.X + 0.5, at.X + half.X - 0.5 do
+			for z = at.Z - half.Z + 0.5, at.Z + half.Z - 0.5 do
+				room += if NavGrid.isFree(grid, x, z) and NavGrid.heightAt(grid, x, z) > 0.3 then 1 else 0
+			end
+		end
+		local start = layout.spawns[1] - center
+		if room < 24 or NavGrid.route(grid, start.X, start.Z, at.X, at.Z, 0, NavGrid.heightAt(grid, at.X, at.Z)) == nil then
+			decks ..= `{part.Name} ({room}) `
+		end
+	end
+	check(label .. "decks and ramps can be walked on", decks == "", decks)
+	local loose = 0
+	for _, part in template:GetDescendants() do
+		if part:IsA("BasePart") and part.CanQuery and not table.find(SOLID, (part.Parent :: Instance).Name) then
+			loose += 1
+		end
+	end
+	check(label .. "only solid folders stop discs", loose == 0, loose)
 	local seats = { { slot = 1, team = 1, id = 5 }, { slot = 2, team = 2, id = -1001 } }
 	local folder, discs = MatchBuilder.folder("M9", "1v1", layout, seats, 7, Vector3.zero, 2)
-	check(label .. "wall count", folder:GetAttribute("WallCount") == #(layout.arena :: any).Walls:GetChildren())
+	check(label .. "solid count", folder:GetAttribute("SolidCount") >= #(layout.arena :: any).Walls:GetChildren() + 1)
 	check(label .. "one disc per seat", #discs == 2 and #(folder :: any).Discs:GetChildren() == 2)
 	check(label .. "mode and slots", folder:GetAttribute("Mode") == "1v1" and folder:GetAttribute("Slot3") == 0)
 	folder:Destroy()
@@ -268,7 +342,7 @@ end
 local function newWorld(): World
 	local world: World = { now = 1000, log = {}, sent = {}, intents = {}, people = {}, threads = {} }
 
-	local root = Instance.new("Folder")
+	local root = Instance.new("WorldModel")
 	for _, name in { "Matches", "Arenas", "Bots" } do
 		local folder = Instance.new("Folder")
 		folder.Name = name
@@ -429,6 +503,8 @@ local function newWorld(): World
 	end
 
 	local stubs: { [string]: any } = {
+		NavGrid = NavGrid,
+		DiscMath = require(ReplicatedStorage.Simulation.DiscMath:Clone()),
 		Config = Config,
 		Cosmetics = Cosmetics,
 		MatchState = MatchState,
@@ -812,7 +888,7 @@ do
 		ended += 1
 	end)
 	check("practice starts", (world.service.startMatch({ mode = "Practice", people = { { player = me, team = 1 } } })) == "P1")
-	check("practice start line", world.logged("[DD] P1 practice start") and world.logged("arena=Open"))
+	check("practice start line", world.logged("[DD] P1 practice start") and world.logged("arena=Practice"))
 	world.ready("P1")
 	local folder = world.folder("P1")
 	check("practice: live time is set", folder:GetAttribute("LiveAt") > world.now)

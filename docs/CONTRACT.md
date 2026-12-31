@@ -8,9 +8,9 @@
 
 ## 1. 리드가 정한 규칙 (sim-design 11절의 답)
 
-1. 원반은 **수평으로만** 난다. 조준 방향의 Y는 버린다. 벽은 수직이다.
-2. 맞음 판정은 **수평 거리**(XZ)만 본다. 점프로는 못 피한다.
-3. 벽에 3번까지 튕기고 **네 번째로 벽에 닿는 순간** 회수가 시작된다 (`State = "Returning"`).
+1. 원반은 **세 축으로** 난다. 보는 쪽으로 위아래까지 날아가고 벽, 바닥, 천장, 경사면에서 똑같이 튕긴다. 모든 맵이 같다 (2026-12-30에 바꿨다. 22절).
+2. 맞음 판정은 **몸을 따라 세운 선분**과 원반 사이의 거리다. 낮게 오는 원반은 점프로 넘을 수 있다.
+3. 4번까지 튕기고 **다섯 번째로 닿는 순간** 회수가 시작된다 (`State = "Returning"`).
 4. 받아친 원반은 튕김 횟수가 0으로 돌아가고 받아친 사람의 공격이 된다. 회수될 때는 **원래 주인**에게 간다.
 5. 같은 팀의 원반에는 맞지 않는다. 자기 원반에도 맞지 않는다 (받아쳐져서 상대 공격이 된 뒤에는 맞는다).
 6. 같은 스텝에 양쪽이 모두 KO면 무승부다. 점수 없이 라운드를 다시 한다.
@@ -62,8 +62,8 @@
 | 묶음 | 이름 |
 |---|---|
 | 시뮬레이션 | `StepHz` |
-| 원반 비행 | `DiscRadius`, `DiscHeight`, `DiscSpeed`, `MaxDiscSpeed`, `MaxBounces`, `WallSkin`, `ThrowOffset`, `ThrowWindup`, `ReturnSpeed`, `CatchRadius` |
-| 맞음 | `HitRadius` |
+| 원반 비행 | `DiscRadius`, `Hand`, `DiscSpeed`, `MaxDiscSpeed`, `MaxBounces`, `WallSkin`, `ThrowOffset`, `ThrowWindup`, `ReturnSpeed`, `CatchRadius` |
+| 맞음 | `HitRadius`, `BodyLow`, `BodyHigh` |
 | 받아치기 (M2) | `ParryWindow`, `ParryPenalty`, `ParryRadius`, `ParrySpeedMul` |
 | 대시 (M2) | `DashSpeed`, `DashTime`, `DashCooldown` |
 | 서든데스 (M2) | `SuddenDeathAfter`, `SuddenMaxBounces`, `SuddenSpeedMul` |
@@ -72,7 +72,7 @@
 | 경기장 | `ArenaLength`, `ArenaWidth`, `ArenaWallHeight`, `ArenaOrigin`, `ArenaSpacing` |
 
 - 경기장 복제본 i번째(1부터)는 `ArenaOrigin + Vector3.new((i - 1) * ArenaSpacing, 0, 0)`에 놓는다. 긴 쪽(`ArenaLength`)이 Z축이다. 팀 1은 -Z 쪽, 팀 2는 +Z 쪽에서 시작한다.
-- 던진 원반은 던진 사람 앞 `ThrowOffset` 지점에서 `DiscY` 높이로 출발한다. 출발 지점이 벽 밖이면 던진 사람 위치에서 출발한다.
+- 던진 원반은 던진 사람의 손(루트 + `Config.Hand`)에서 던지는 방향으로 `ThrowOffset`만큼 앞에서 출발한다. 출발 지점이 벽 밖이면 던진 사람 위치에서 출발한다.
 
 ## 3. 입력 액션
 
@@ -86,7 +86,7 @@
 | `ParryAction` | Bool | `F`, `MouseRightButton`, `ButtonL2` | `TouchBinding` | 누른 순간 | M2 |
 | `DashAction` | Bool | `Q`, `ButtonB` | `TouchBinding` | 누른 순간 | M2 |
 
-- 클라이언트의 `Input` 컨트롤러가 `RenderStepped`마다 `AimBinding:Fire(방향 단위 벡터)`를 부른다. 방향은 십자선이 가리키는 지점을 향해 내 HumanoidRootPart에서 뻗는 수평 방향이다.
+- 클라이언트의 `Input` 컨트롤러가 `RenderStepped`마다 `AimBinding:Fire(방향 단위 벡터)`를 부른다. 방향은 내 손에서 십자선이 가리키는 지점으로 뻗는 방향이고 위아래도 들어 있다 (22.2).
 - 시뮬레이션은 조준 값을 믿지 않는다. 타입, NaN, 길이를 검사하고 이상하면 캐릭터가 보는 방향을 쓴다.
 - `AimBinding`으로 보낸 값이 서버에 도착하지 않는 것으로 확인되면 조준을 `Player:GetCameraState()`로 바꾼다 (리드가 M1 첫 테스트에서 판단).
 
@@ -97,12 +97,16 @@
 | 자식 | 내용 |
 |---|---|
 | `Floor` (Folder) | 바닥 파트. Anchored |
-| `Walls` (Folder) | 원반이 튕기는 파트만. Anchored, 수직면. 원반의 `Spherecast`는 이 Folder만 Include 필터로 본다 |
+| `Walls` (Folder) | 벽과 키 큰 소품의 판정 파트. 원반과 사람을 막는다. Anchored |
+| `Raised` (Folder) | 올라서는 단과 경사로. 원반과 사람을 막는다 (22.3) |
+| `Shell` (Folder) | 원반만 막는 투명 파트: 마당 위의 그물, 낮은 소품의 진짜 높이 (22.1) |
 | `Spawns` (Folder) | `Spawn1`~`Spawn4` (Attachment 또는 투명 Part). 1, 3이 팀 1이고 2, 4가 팀 2 |
 | `Decor` (Folder) | 판정과 무관한 장식 |
+| `Blocks` (Folder) | 사람만 막는 투명 상자 (21.2). `CanQuery`를 끈다 |
+| `Ceiling` (Folder, 실내만) | 천장 판. 원반과 카메라를 막는다 |
 
-- 복제본은 `Workspace.Arenas.<매치 이름>`에 놓는다. 스트리밍으로 빠지지 않게 `ModelStreamingMode`를 Persistent로 둔다 (API 문서로 확인하고 쓴다).
-- 크기와 간격은 `Config.Arena*` 값을 따른다. 경기장 하나에 파트 300개, 동적 조명 8개 이하.
+- 복제본은 `Workspace.Arenas.<매치 이름>`에 놓는다. `ModelStreamingMode`는 `PersistentPerPlayer`이고 그 매치의 사람만 `AddPersistentPlayer`로 넣는다. 남의 매치의 큰 맵까지 받지 않게 하려는 것이다.
+- 크기는 템플릿의 Attribute `HalfX`, `HalfZ`, 간격은 `Config.ArenaSpacing`을 따른다. 동적 조명은 8개 이하. 파트 예산은 21.1.
 
 ## 5. RemoteEvent
 
@@ -133,8 +137,8 @@ M3 이후에 느는 리모트(재대결, 상점 등)는 그때 이 표에 더한
 | `Face1`~`Face4` | Vector3 | 시작할 때 보는 방향 (수평 단위 벡터) |
 | `ExitPos` | Vector3 | 매치가 끝나고 돌아갈 로비 자리 |
 | `Score1`, `Score2` | number | 팀 점수 |
-| `DiscY` | number | 원반이 나는 높이 (월드 Y). 바닥 윗면 + `Config.DiscHeight`. 이 매치의 모든 원반이 이 높이로만 난다 |
-| `WallCount` | number | 경기장 `Walls`의 파트 수. 클라이언트가 불러오기를 확인할 때 쓴다 |
+| `FloorY` | number | 바닥 윗면의 높이 (월드 Y). 시작 자리의 높이로 쓴다 |
+| `SolidCount` | number | 원반을 막는 폴더 다섯(`Floor`, `Walls`, `Raised`, `Shell`, `Ceiling`)의 파트 수. 클라이언트가 불러오기를 확인할 때 같은 함수(`MatchState.countSolids`)로 센다 |
 | `Winner` | number | 매치 승리 팀. 진행 중에는 0 |
 
 자식:
@@ -150,7 +154,7 @@ M3 이후에 느는 리모트(재대결, 상점 등)는 그때 이 표에 더한
 | `OwnerSlot` | number | 자리 번호 | 원래 주인. 안 바뀐다 |
 | `AttackSlot` | number | 자리 번호 | 지금 누구의 공격인가 |
 | `State` | string | `Held` | `Held`, `Flying`, `Returning` |
-| `Dir` | Vector3 | (0,0,-1) | 진행 방향. 수평 단위 벡터 |
+| `Dir` | Vector3 | (0,0,-1) | 진행 방향. 단위 벡터 (세 축) |
 | `Speed` | number | 0 | 초당 스터드 |
 | `Bounces` | number | 0 | 튕긴 횟수 |
 | `MaxBounces` | number | `Config.MaxBounces` | 던질 때 정한 한도 |
@@ -231,7 +235,7 @@ BindableFunction. B의 DebugService가 만든다. `RunService:IsStudio()`일 때
 |---|---|---|
 | 1 | MatchService | 경기장 복제, 원반 만들기, 매치 Folder 만들기. `Phase = "Loading"`, 새 `RoundId` |
 | 2 | `Simulation.Round` (서버 가드) | `RoundSeen ~= RoundId`인 참가자를 시작 자리로 옮기고 KO와 쿨다운을 비운다. 원반을 `Held`로 되돌린다 |
-| 3 | 클라이언트 `Arena` 컨트롤러 | 벽 수, 바닥, 원반이 보이면 `ArenaReady`를 보낸다 |
+| 3 | 클라이언트 `Arena` 컨트롤러 | 원반을 막는 파트 수(`SolidCount`), 바닥, 원반이 보이면 `ArenaReady`를 보낸다 |
 | 4 | MatchService | 모두 준비됐으면 `LiveAt = time() + Config.Countdown` (첫 라운드는 `Config.IntroPause`를 더한다), `SuddenAt`, 두 `...Clock` 값, `Phase = "Round"`. 제한 시간 안에 준비가 안 되면 1절 8번 |
 | 5 | 시뮬레이션 | 싸움. 서버가 `KO`를 켠다 |
 | 6 | MatchService (`RunService.PostSimulation`) | 한 팀이 모두 KO면 점수를 올리고 `Phase = "RoundEnd"`. 양쪽 다면 무승부 |
@@ -243,7 +247,7 @@ BindableFunction. B의 DebugService가 만든다. `RunService:IsStudio()`일 때
 - 로비에서는 매치가 없으므로 던질 수 없다. 걷기 속도는 `Config.LobbyWalkSpeed`다.
 - 걷기 속도와 이동 막기는 `Simulation.Movement`만 쓴다 (로비 속도, 경기장 속도, 카운트다운과 KO 동안 0). 다른 파트는 `Humanoid.WalkSpeed`를 건드리지 않는다.
 - 클라이언트에서 예측을 켜고 끄는 일(`SetPredictionMode`)은 전부 A의 `Simulation` 쪽 코드가 한다: 내 매치의 원반은 켜고, 봇 캐릭터는 끈다. C는 예측 설정을 건드리지 않는다.
-- M1의 조준(PC): 마우스가 가리키는 화면 점에서 쏜 광선이 `DiscY` 높이의 수평면과 만나는 지점을 구하고, 내 HumanoidRootPart에서 그 지점을 향하는 수평 방향을 보낸다. 매치가 없으면 캐릭터가 보는 방향을 보낸다. 3인칭 어깨 너머 카메라와 터치 조준은 M2에서 바꾼다.
+- M1의 조준(PC, 지금은 22.2): 마우스가 가리키는 화면 점에서 쏜 광선이 `DiscY` 높이의 수평면과 만나는 지점을 구하고, 내 HumanoidRootPart에서 그 지점을 향하는 수평 방향을 보낸다. 매치가 없으면 캐릭터가 보는 방향을 보낸다. 3인칭 어깨 너머 카메라와 터치 조준은 M2에서 바꾼다.
 - M1의 임시 HUD도 자리는 지킨다: 점수는 위 중앙(`내 점수 - 남은 시간 - 상대 점수`, 너비 20% 이내), 카운트다운 숫자는 화면 중앙에 잠깐, 싸우는 동안 화면 가운데 60%는 비운다.
 
 ## 10. 마일스톤별 범위
@@ -275,17 +279,17 @@ M1은 이 약속이 생기기 전에 만들었다. M1의 원반 외형과 색은
 
 ## 12. M1을 만들며 정해진 것 (2026-12-29, 에이전트 보고에서)
 
-- `ExitPos`의 Y는 발을 디딜 바닥 높이다. `Round`가 몸 높이를 더해 세운다. `SpawnN`은 X, Z만 쓰고 높이는 `DiscY - Config.DiscHeight`(바닥)에서 구한다.
+- `ExitPos`의 Y는 발을 디딜 바닥 높이다. `Round`가 몸 높이를 더해 세운다. `SpawnN`은 X, Z만 쓰고 높이는 `FloorY`에서 구한다.
 - 봇 id는 -1001부터 내려간다. Studio 테스트 클라이언트의 UserId가 작은 음수라 -1부터 쓰면 겹친다. 테스트에서는 `start` 줄의 `slot2`나 매치의 `Slot2`를 읽는다.
 - 콘솔의 `round N`은 `RoundId`라 서버 전체에서 이어진다. 둘째 매치는 1부터가 아니다.
 - 8절 형식 밖의 `[DD]` 줄: `forfeit:`, `cancelled:`, `load slow:`, `pad: no match`, `respawning`(경고).
 - `Closing`에서 사람만 `ExitPos`로 옮긴다. 봇은 제자리에 두고 MatchService가 지운다.
 - 벽에 붙어 던지면 출발 지점을 벽에서 원반 반지름만큼 떼어 놓는다 (겹친 벽은 `Spherecast`가 못 찾는다).
-- `RoundEnd` 동안 원반은 계속 날지만 맞음 판정은 없다. 싸우는 중에 새로 스폰된 캐릭터는 KO로 본다. 시작 자리에서 `ArenaLength`의 2배 넘게 벗어난 원반은 회수한다.
+- `RoundEnd` 동안 원반은 계속 날지만 맞음 판정은 없다. 싸우는 중에 새로 스폰된 캐릭터는 KO로 본다. 시작 자리에서 `Config.DiscRange`(800) 넘게 벗어난 원반은 회수한다.
 - `forceThrow`와 `forceKO`는 싸움이 풀린 뒤(`live` 줄 뒤)에만 먹는다. 카운트다운 중에 부르면 버려진다. 디버그 훅은 실패하면 `false, 이유`를 돌려준다 (`StartBotMatch`는 `nil, 이유`).
 - 무승부 판정은 서버 프레임 단위다. 한 프레임 안에 양쪽이 KO면 무승부다.
 - `MatchState`에 `idOf`, `getPlayer`, `isLive`, `MAX_SLOTS`가 더 있다. `isLive`, `canAct`, `isSudden`은 `time()`을 쓰므로 시뮬레이션 밖의 클라이언트 코드는 부르지 않는다.
-- `Walls`에는 벽 파트를 직계 자식으로만 둔다 (클라이언트가 직계 자식 수를 `WallCount`와 비교한다). `Floor`에는 자식이 하나 이상 있다.
+- `Walls`에는 벽 파트를 직계 자식으로만 둔다 (직계 자식 수로 불러오기를 확인한다. `SolidCount`). `Floor`에는 자식이 하나 이상 있다.
 - 점수는 `RoundId`를 바꾸기 전에 올린다. 매치 승패 글자는 `RoundEnd`에서 점수가 `WinScore`에 닿았는지로 띄우는 것이 안전하다 (`Winner`는 `Closing`에서 적히고 곧 Folder가 지워진다).
 - 카운트다운과 KO 동안 걷기는 0이지만 점프는 막지 않는다. 안쪽 벽은 점프로 올라설 수 없게 높이 9다.
 - 터치와 게임패드의 조준은 M2까지 캐릭터가 보는 방향이다. 마우스 조준은 `PreferredInput`이 키보드·마우스일 때만 쓴다.
@@ -300,7 +304,7 @@ M2의 파트: A 시뮬레이션, B 서버, C1 입력·카메라·HUD, C2 원반�
 ### 13.1 받아치기
 
 - `ParryAction`을 누른 순간 `ParryUntil = time() + Config.ParryWindow`, `ParryReadyAt = ParryUntil + Config.ParryPenalty`를 적는다. `time() < ParryReadyAt`이면 눌러도 무시한다. `canAct`가 아니면 못 쓴다. 내 원반이 나가 있어도 쓸 수 있다.
-- 받아치기 창 안에, **상대 팀의 공격**인 `Flying` 원반이 내 루트에서 수평 `Config.ParryRadius` 안에 들어오면 성공이다. 맞음 판정보다 먼저 본다.
+- 받아치기 창 안에, **상대 팀의 공격**인 `Flying` 원반이 내 몸의 선분에서 `Config.ParryRadius` 안에 들어오면 성공이다. 맞음 판정보다 먼저 본다.
 - 성공하면 그 원반은: `AttackSlot` = 받아친 자리, `Bounces` = 0, `Speed` = `min(Speed × Config.ParrySpeedMul, Config.MaxDiscSpeed)`, `Dir` = 받아친 사람의 조준 방향, 위치 = 받아친 사람 앞 출발 지점(던질 때와 같은 규칙), `ParrySeq` += 1. 받아친 사람은 `ParryUntil = 0`, `ParryReadyAt = time()` (다시 바로 쓸 수 있다).
 - 창이 성공 없이 끝나면 그 루트의 `ParryMissSeq` += 1 (서버만). 재사용 대기는 그대로 남는다.
 - 받아쳐진 원반은 원래 주인도 맞힐 수 있다 (1절 5번). 회수될 때는 원래 주인에게 간다.
@@ -347,8 +351,8 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 ### 13.5 클라이언트
 
 - 카메라: 3인칭 어깨 너머. 기본 카메라(Custom)를 그대로 쓰고 그 위에 어깨 쪽으로 옮긴다 (캐릭터나 Humanoid의 속성은 쓰지 않는다). 매치에서는 PC의 마우스를 가운데에 잠그고 화면 가운데에 조준점을 둔다. 라운드가 시작될 때 카메라가 `FaceN` 쪽을 보게 돌린다. 로비와 결과 화면에서는 잠금을 푼다.
-- 조준: 화면 가운데 광선이 `DiscY` 수평면과 만나는 지점을 향해 내 루트에서 뻗는 수평 방향. 교점이 없거나 너무 가까우면 카메라가 보는 수평 방향. PC, 터치, 게임패드 모두 같다.
-- 조준 미리보기: 원반을 들고 있을 때 첫 벽까지의 선과 튕긴 뒤의 짧은 선(8스터드)을 바닥 가까이에 그린다. 내 눈에만 보인다.
+- 조준: 내 손에서 화면 가운데가 가리키는 지점으로 (22.2). PC, 터치, 게임패드 모두 같다.
+- 조준 미리보기: 원반을 들고 있을 때 손에서 처음 닿는 곳까지의 선, 닿는 자리의 고리, 튕긴 뒤의 짧은 선(14스터드)을 그린다. 내 눈에만 보인다.
 - 터치: 오른쪽 아래에 버튼 넷 이하. 받아치기가 가장 크고(너비의 10.5%), 던지기와 대시는 9%. 던지기는 뗄 때 나간다 (`TouchThrowAction`). 카메라 돌리기는 기본 터치 조작 그대로다. 버튼에 재사용 대기를 표시한다. 폰 조준 보정은 M3 뒤로 미룬다.
 - HUD (임시, 자리는 지킨다): PC는 아래 중앙에 원반 있음/나가 있음, 받아치기, 대시 상태 (너비 18%, 높이 12% 이내). 터치에서는 버튼이 대신한다. 서든데스가 되면 남은 시간 자리에 "서든데스".
 - 외형: 원반 몸통과 무늬는 `EquipDisc`, 궤적 모양은 `EquipTrail`, KO 이펙트는 **맞힌 사람**의 `EquipKO` (`KOBySlot`으로 찾는다). 원반의 바깥 테두리 발광과 궤적 색은 팀 색(`Config.TeamColorMine`, `TeamColorEnemy`)이다. 내 쪽으로 오는 상대 원반은 원반, 궤적, 내 캐릭터 외곽선이 `Config.ThreatColor`가 된다 ("지금 직선 경로가 다음 벽에 닿기 전에 나를 `HitRadius`의 1.5배 안으로 지나가는가"로 판정). 받아치거나 지나가면 바로 풀린다.
@@ -392,7 +396,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - 무승부와 기권에는 "KO 이펙트" 줄이 뜨지 않는다. 강제 KO는 기본 이름이 뜬다.
 - 소리는 `Workspace.ClientAudio`, 이펙트는 `Workspace.ClientFx`에 둔다.
 - `Spawn1`~`4`, `Face1`~`4`는 새 `RoundId`보다 늦지 않게 적혀 있어야 한다 (카메라가 라운드 시작에 읽는다).
-- 지역 상수로 남은 것: `Camera`의 어깨 오프셋 2.2 / 0.8, 거리 11, 라운드 시작 각도 -9도. `Effects`의 `KO_MIN_SIZE` 9.
+- 지역 상수로 남은 것: `Camera`의 어깨 오프셋 2.2 / 0.8, 거리 11, 라운드 시작 각도(지금은 -1.5도, 로비는 -3.5도. 22.2). `Effects`의 `KO_MIN_SIZE` 9.
 
 ### 13.9 M2를 만들며 정해진 것 (서버와 리드)
 
@@ -433,7 +437,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 ### 14.3 연습장 (`Mode = "Practice"`)
 
-- 로비의 연습 패드에 서면 혼자 쓰는 경기장(`Open`)이 복제되고 상대 자리에 연습 봇이 선다.
+- 로비의 연습 패드에 서면 혼자 쓰는 경기장(`Practice`)이 복제되고 상대 자리에 연습 봇이 선다.
 - 점수, 제한 시간, 서든데스가 없다. KO되면 `Config.PracticeRevive` 뒤에 그 자리에서 되살아난다 (봇은 시작 자리로). `Phase`는 계속 `Round`다.
 - 연습 봇은 걷지 않고 `Config.PracticeThrowEvery`마다 느린 원반(`Config.PracticeDiscSpeed`)을 플레이어 쪽으로 던진다. 받아치기 연습용이다.
 - 나가기: 클라이언트가 `MatchRequest`로 `"Leave"`를 보내면 서버가 닫고 로비로 돌려보낸다.
@@ -449,7 +453,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - 판 위에 서 있는 사람이 대기자다 (위치로 판정. `Touched`는 쓰지 않는다). 어느 쪽 판에 섰는지가 팀이다. 내 쪽 자리가 다 찼으면 반대쪽 빈자리에 앉는다 (`PadLogic.updateSides`, 17.11). 그래서 1v1은 둘이 같은 판에 서도 시작한다. 양쪽이 차면 `Config.PadStartDelay` 뒤에 시작한다. 그 사이에 누가 내려가면 취소한다.
 - 사람이 `Config.PadBotOfferAfter` 동안 기다렸는데 자리가 비어 있으면 `OfferBots`를 켠다. 대기자가 `PadRequest`로 `"FillBots"`를 보내면 빈 자리를 난이도 `Config.FillBotLevel` 봇으로 채워 시작한다.
 - 패드 하나는 한 번에 한 매치만 만든다. 매치가 시작되면 패드는 바로 다시 `Idle`이 된다.
-- 경기장은 `Enabled`가 false가 아닌 템플릿 중에서 무작위로 고른다. 재대결은 같은 경기장이다.
+- 경기장은 `Enabled`가 false가 아닌 템플릿 중에서 `Weight`대로 무작위로 고르고, 그 서버에서 바로 앞에 나온 것은 뺀다 (21.1). 재대결은 같은 경기장이다.
 
 ### 14.5 리모트 (리드가 `Shared.Remotes`에 만든다)
 
@@ -486,10 +490,10 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 ### 14.7 경기장 3종
 
-`ServerStorage.Arenas`의 `Open`(빈 방), `Pillars`(기둥 방), `Angles`(비스듬한 벽 방). M1의 `Arena1`은 지운다. 4절의 구조를 그대로 따른다.
+`ServerStorage.Arenas`의 `Open`(빈 방), `Pillars`(기둥 방), `Angles`(비스듬한 벽 방). M1의 `Arena1`은 지운다. 4절의 구조를 그대로 따른다. **크기와 시작 자리는 2026-12-30에 바뀌었다. 21절이 기준이다.**
 
 - Model Attribute: `DisplayName`(화면에 뜨는 이름), `Enabled`.
-- 바깥 크기는 `Config.ArenaLength` × `Config.ArenaWidth`. 길이는 Z 방향, 팀 1이 -Z 쪽.
+- 바깥 크기는 Attribute `HalfX`, `HalfZ`의 두 배. 길이는 Z 방향, 팀 1이 -Z 쪽. `Config.ArenaLength`와 `ArenaWidth`는 연습장과 테스트 방의 크기다.
 - `Walls`의 직계 자식만 원반이 튕기는 벽이다. 블록 파트는 Y축으로 돌려 놓아도 되고(비스듬한 벽), 기둥은 원기둥 파트여도 된다. 높이는 `Config.CoverHeight` 이상.
 - `Spawns.Spawn1`~`Spawn4`: 뒷벽 안쪽 면에서 10스터드 이상. 시작 자리끼리는 직선으로 맞힐 수 없게 벽이 가린다.
 - 꾸밈은 `Decor`에 두고 원반 길과 걷는 바닥을 막지 않는다. 바닥은 `Floor`.
@@ -586,7 +590,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 
 - 패드의 판은 Y축으로 돌아가 있다. 위에 섰는지는 판의 로컬 좌표로 판정한다. 판 윗면은 y 0.4, 크기는 1v1 8×8, 2v2 14×8, 봇과 연습 9×9. A와 B의 가장자리 간격은 8이고 판의 Front가 서로를 본다. 패드 `PrimaryPart`는 `SideA`다.
 - `Sign`은 1×1×1 투명 파트로 패드 중심 위 y 10 (연습 9.5)에 있다. `Label` 값: `1v1`, `2v2`, `봇 결투 · 쉬움`, `봇 결투 · 어려움`, `연습장`.
-- 경기장은 180도 회전 대칭이다. 피벗 (0,0,0), 바닥 윗면 y 0, 시작 자리 (±8, ±29). 벽은 수직(Y축 회전만), 두께 1.5 이상, 틈은 막거나 4 이상, 안쪽 각 45도 이상, 기둥은 `Shape = Cylinder`를 세운 것.
+- 경기장은 180도 회전 대칭이다. 피벗 (0,0,0), 바닥 윗면 y 0. 벽은 수직(Y축 회전만), 두께 1.5 이상, 틈은 막거나 4 이상, 안쪽 각 45도 이상, 기둥은 `Shape = Cylinder`를 세운 것.
 - `DisplayName`: `Open` "빈 방", `Pillars` "기둥 방", `Angles` "비스듬한 벽 방".
 - `Lobby.Spawn` (0, 0.2, 20), -Z를 본다. 로비 바닥 윗면 y 0, 범위 x ±70, z -60~40.
 - `Shop.Kiosk.Prompt` (-24.5, 3.2, -11.8), 앞은 +Z. `Boards.DailyShop.Screen` (0, 22, -46), Front +Z, 아래로 7도 기울임. `Boards.Leaderboard.Screen` (-30, 8.5, 18), Front가 시작 자리 쪽. 랜드마크는 (30, -46).
@@ -623,7 +627,7 @@ ServerIntents.forceDash(id: number, dir: Vector3?)   -- debug: dash on the next 
 - 봇의 `Accent` 색은 사람이 모두 한 팀일 때만 서버가 칠한다 (같은 팀 `TeamColorMine`, 상대 `TeamColorEnemy`). 양 팀에 사람이 있으면 칠하지 않는다. 그 경우 클라이언트가 자기 기준으로 칠한다 (`Controllers.BotColors`, 16.3).
 - 봇은 꾸미기 표에서 기본값이 아닌 것을 무작위로 입는다. 이름은 "봇 ○○" 12개 중에서 한 매치 안에 겹치지 않게 고른다.
 - 콘솔: `start` 줄 끝에 `mode=`, `practice start` 줄에 자리와 경기장이 붙는다. `result: to lobby`는 시간 초과에도 찍힌다.
-- 연습 자리 (리드가 더함): `Config.PracticePlayerZ = 9`, `Config.PracticeBotZ = 15`. 연습에서는 자리 1(플레이어)이 경기장 중심에서 -Z로 9, 자리 2(봇)가 +Z로 15에 마주 선다. 보통 시작 자리는 벽이 서로를 가려서 봇의 원반이 닿지 않았다. `MatchBuilder.arena(template, name, center, practice?)`가 자리를 정한다.
+- 연습 자리 (리드가 더함): `Config.PracticePlayerZ = 9`, `Config.PracticeBotZ = 15`. 연습에서는 자리 1(플레이어)이 경기장 중심에서 -Z로 9, 자리 2(봇)가 +Z로 15에 마주 선다. 보통 시작 자리는 벽이 서로를 가려서 봇의 원반이 닿지 않았다. `MatchBuilder.arena(template, name, center, mode?)`가 자리를 정한다.
 - 퇴장 (리드가 더함): 매치 Folder에 `ExitFace`(로비 시작 자리가 보는 방향)가 있다. `Round`는 자리마다 `ExitPos`에서 3스터드 떨어진 곳(자리 번호마다 90도)에 세우고 `ExitFace`를 보게 한다. `Controllers.Camera`는 매치가 끝나고 내 캐릭터가 `ExitPos` 12스터드 안에 오면 화면을 `ExitFace` 쪽으로 한 번 돌린다.
 - 테스트: `ServerTests` 178 (가짜 시계, 플레이어, 시뮬레이션으로 매치 끝까지 돌린다).
 
@@ -1048,7 +1052,9 @@ M4와 M5를 다 만든 뒤 처음으로 띄워 보고, 로직 테스트와 코�
 - 로비는 `ServerStorage.Tools.BuildLobby`가 짓는다. Edit에서 `loadstring(game.ServerStorage.Tools.BuildLobby.Source)()`로 돌리면 전부 지우고 다시 짓는다. 손으로 옮긴 것은 다음에 돌릴 때 사라지니 배치는 이 스크립트에서 바꾼다. 패드, 키오스크, 전광판은 14절의 이름과 Attribute를 그대로 쓰고 자리만 옮긴다. `tools/place-structures.luau`는 옛 로비용이라 다시 돌리지 않는다.
 - `LobbyWalkSpeed` 32. 시작 자리에서 1대1 구역 문까지 3.9초, 가장 먼 발판(154스터드)까지 4.8초다.
 - 패드 표지(`Client.UI.PadSigns`)는 80스터드 안에서만 보이고, 아무 판에나 올라서 있으면 숨는다.
-- 구역 이름표(`Client.UI.ZoneSigns`)는 폰에서만 뜬다. PC와 태블릿은 간판 글자가 그대로 읽힌다. `Workspace.Lobby.Zones`의 파트(Attribute `Label`, `Note`, `Color`)를 읽고, 62스터드보다 가까우면 숨는다.
+- 구역 이름표(`Client.UI.ZoneSigns`)는 모든 기기에서 문의 간판 **위**에 뜬다. 크기는 간판에 맞춘 10×3.5스터드에 74×26픽셀을 더한 것이라 멀리서도 읽힌다. `Workspace.Lobby.Zones`의 파트(Attribute `Label`, `Note`, `Color`)를 읽고, 자리는 `BuildLobby`의 `ZONES`에 있는 `top`(간판 윗단 높이)이다. 62스터드보다 가까우면 숨는다. 전에는 바닥 가까이에 떠서 뭐가 뭔지 안 보인다고 사용자가 말했다.
+- 로비에 처음 들어올 때와 매치에서 돌아올 때 카메라 각도는 -3.5도다. 더 내려다보면 폰에서 이름표가 위쪽 띠에 가린다.
+- 발판의 "게임 시작까지 3"은 화면 가운데에 뜬다 (`UI.LobbyHud`의 `LobbyStart`). 숫자, 무슨 판인지, 취소 버튼이 있고 배경 판은 없다. "봇으로 채울까?"와 기다리는 동안의 띠는 전처럼 위쪽이다.
 - 태그 `Spin`이 붙은 모델은 `Client.Controllers.LobbyMotion`이 천천히 돌린다 (상점 앞 진열 원반 셋).
 
 ## 19. 로딩 화면, 이동 연출, 튜토리얼 (2026-12-30)
@@ -1089,7 +1095,7 @@ M4와 M5를 다 만든 뒤 처음으로 띄워 보고, 로직 테스트와 코�
 
 ### 19.5 서든데스의 봇
 
-- 서든데스에서 상대가 벽 뒤에 가만히 있으면 봇이 못 맞혀 라운드가 40초 넘게 이어졌다. 이제 봇은 상대가 보이는 자리나 튕겨서 맞는 자리를 찾아 간다 (`BotBrain.pickHunt`). 씨앗 60개 × 경기장 3개 × 난이도 3개를 돌려 서든데스가 12초를 넘긴 것은 540번 가운데 2번이다.
+- 서든데스에서 상대가 벽 뒤에 가만히 있으면 봇이 못 맞혀 라운드가 40초 넘게 이어졌다. 이제 봇은 상대가 보이는 자리나 튕겨서 맞는 자리를 찾아 간다 (`BotBrain.pickHunt`). 씨앗 60개 × 경기장 3개 × 난이도 3개를 돌려 서든데스가 12초를 넘긴 것은 540번 가운데 2번이다. (작은 경기장에서 잰 값이다. 큰 맵의 봇은 21.3.)
 
 ## 20. 처음 온 테스터를 보고 바꾼 것 (2026-12-30)
 
@@ -1100,9 +1106,9 @@ M4와 M5를 다 만든 뒤 처음으로 띄워 보고, 로직 테스트와 코�
 
 ### 20.2 카메라와 벽
 
-- 벽은 카메라를 당기지 않는다. 나와 카메라 사이의 벽과 거기 달린 장식이 내 화면에서만 비친다 (`Client.Controllers.Camera.SeeThrough`, 바깥벽 0.65, 기둥과 안쪽 벽 0.55, 벽의 윗단 0.4, 아랫단 0.5, 나머지 장식 1). 원반은 비친 벽에도 튕기므로 벽이 어디 서 있는지는 윗단(이름이 `Cap`으로 끝남)과 아랫단(`Skirt`)으로 알려 준다. 가운데 빛나는 띠를 남기면 내 몸을 덮는다. 기둥은 옆 윤곽으로만 끝을 알 수 있어서 바깥벽보다 덜 비친다. `Highlight` 외곽선은 비친 파트에 그려지지 않아서 쓰지 못한다. 나와 카메라 사이인지는 어깨와 몸 왼쪽, 두 줄로 본다. 카메라 거리를 줄이는 것은 바닥뿐이다. 어깨 옆으로 비키는 거리와 승자 화면은 전처럼 벽을 피한다.
+- 벽은 카메라를 당기지 않는다. 나와 카메라 사이의 벽과 거기 달린 장식이 내 화면에서만 비친다 (`Client.Controllers.Camera.SeeThrough`, 바깥벽 0.78, 기둥과 안쪽 벽 0.7, 벽의 윗단 0.4, 아랫단 0.5, 나머지 장식 1). 원반은 비친 벽에도 튕기므로 벽이 어디 서 있는지는 윗단(이름이 `Cap`으로 끝남)과 아랫단(`Skirt`)으로 알려 준다. 가운데 빛나는 띠를 남기면 내 몸을 덮는다. 기둥은 옆 윤곽으로만 끝을 알 수 있어서 바깥벽보다 덜 비친다. `Highlight` 외곽선은 비친 파트에 그려지지 않아서 쓰지 못한다. 나와 카메라 사이인지는 어깨와 몸 왼쪽, 두 줄로 본다. 카메라 거리를 줄이는 것은 바닥과 천장, 그리고 내가 딛고 선 단이나 경사로뿐이다. 어깨 옆으로 비키는 거리와 승자 화면은 전처럼 벽을 피한다.
 - 벽과 이어진 장식인지는 자리로 정한다. 중심 높이가 0.2보다 낮은 것은 바닥 무늬로 보고 비치지 않는다. 경기장에 장식을 더할 때 벽에 달린 것은 중심을 그보다 높게 둔다.
-- 카메라가 바깥벽 밖으로 나가므로 경기장마다 `Decor.Apron`(98×128, 충돌 없음)을 깔아 빈 하늘이 보이지 않게 한다.
+- 카메라가 바깥벽 밖으로 나가므로 하늘이 보이는 경기장마다 `Decor.Apron`(벽에서 30스터드까지, 충돌 없음)을 깔아 빈 하늘이 보이지 않게 한다.
 
 - 기본 카메라의 벽 검사(`DevCameraOcclusionMode.Zoom`)도 카메라를 당긴다. 그래서 기본 카메라에서는 방향만 받고 거리는 `DISTANCE`로 다시 놓는다. 이것을 안 하면 기둥 옆에서 내 몸이 반쯤 비친다.
 
@@ -1134,3 +1140,90 @@ M4와 M5를 다 만든 뒤 처음으로 띄워 보고, 로직 테스트와 코�
 
 - 시점을 어떻게 돌리는지까지 적는다. 기기마다 다르므로 단계마다 `text`(마우스), `touch`, `pad`가 따로 있고 26자를 넘지 않는다. 폰은 던지기 버튼을 누른 채 끌면 시점이 돌고, 떼면 던진다 (`TouchButtons`에서 던지기 버튼만 손가락을 기본 카메라로 흘려보낸다).
 - 원반이 나에게 곧장 오면 내 캐릭터가 빨개진다 (`DiscView`의 `ThreatOutline`). 설명이 없으면 고장으로 보여서 받아치기 단계의 글이 "몸이 빨개지면 닿기 직전에 받아치세요"이고, 로딩 팁에도 한 줄 있다.
+
+## 21. 큰 맵과 병원 (2026-12-30)
+
+사용자가 싸우는 맵이 너무 작다고 했다 ("지금 맵의 16배여도 좋다", "병원 같은 실내 맵을 만들어도 될 듯").
+
+### 21.1 맵과 크기
+
+| 템플릿 | 화면 이름 | 크기 (가로×세로) | 전의 80×50과 비교한 넓이 | 1대1 시작 거리 | 2대2 시작 거리 | `Weight` |
+|---|---|---|---|---|---|---|
+| `Open`, `Pillars`, `Angles` | 너른, 기둥, 수정 경기장 | 100×160 | 4배 | 124, 108, 120 | 135 | 1 |
+| `Hospital` | 병원 | 200×320, 천장 높이 18 | 16배 | 160 | 295 | 2 (다섯 번에 두 번) |
+| `Practice` | 빈 방 (연습장과 튜토리얼에만 쓴다) | 50×80 (전의 `Open`) | 1배 | | | `Enabled = false` |
+
+- 짓는 곳은 `ServerStorage.Tools.BuildArenas`, 벽과 소품 부품은 `ServerStorage.Tools.ArenaKit`이다. Edit에서 `loadstring(game.ServerStorage.Tools.BuildArenas.Source)()`로 돌리면 네 맵을 지우고 다시 짓는다. 배치는 여기서 바꾼다. 반쪽만 적고 180도 돌려 한 번 더 놓으므로 두 팀의 땅이 늘 같다.
+- 시작 자리: `Spawn1`~`Spawn4`는 2대2, `Duel1`과 `Duel2`는 1대1 자리다 (없으면 `Spawn1`, `Spawn2`).
+- 병원은 세 갈래다. 가운데는 대기실과 정원, 그 옆은 병동·수술실·영상실이 이어지고, 바깥은 창가 복도다. 양 끝이 응급실(2대2 시작), 응급실 옆이 약국과 자재실이다. 복도에는 벽을 어긋나게 세워 한 줄로 끝까지 보이지 않게 했다. 가장 긴 직선은 128스터드다.
+- 문은 너비 12, 높이 11. 문 위 벽(`…Lintel`)도 `Walls`에 있어 옆 벽과 같이 비친다.
+- 긴 벽은 41스터드 이하로 자른다. 카메라 앞에서 한 조각씩 비친다.
+- 파트 예산: 마당 셋은 안에 든 것을 모두 세어 424, 562, 536개, 병원은 파트 2,452개(메시 소품으로 바꾸면 준다). PC의 Studio 플레이에서 60프레임이었다. 폰은 안 재 봤다.
+- 천장은 `CastShadow = false`라 햇빛이 방까지 들어온다. 그래서 병원에는 동적 조명이 없다.
+
+### 21.2 소품
+
+- `ArenaKit.prop(name, base, x, z, turn, color)`가 판정 상자와 모양을 같이 놓는다. 키 큰 것(접수대, 선반, 사물함, 자판기, 커튼, 촬영기, 상자 더미, 구급차, 정원)은 `Walls`에 들어가 원반이 튕기고, 낮은 것(침대, 의자, 수술대, 휠체어, 화분, 세면대, 모니터)은 `Blocks`의 키 큰 상자가 사람을 막고 `Shell`의 진짜 높이 상자가 원반을 막는다. 원반은 침대 위로는 지나가고 침대에는 튕긴다. 상자는 모두 투명하다.
+- `ServerStorage.Templates.Structures`에 같은 이름의 모델(`Bed`, `Curtain` …)이 있으면 그것을 쓰고, 없으면 파트로 짠 모양을 쓴다. 모델은 앞이 -Z, 바닥이 y 0, 색이 바뀌는 메시의 이름이 `Accent`다. 모델을 넣은 뒤 `BuildArenas`를 다시 돌리면 바뀐다.
+
+### 21.3 봇의 길찾기
+
+- `Services.NavGrid`: 템플릿의 `Walls`와 `Blocks`를 4스터드 칸으로 나눈 지도. 템플릿마다 한 번만 만든다 (병원 4밀리초). `isFree`, `canWalk`(직선), `route`(칸의 목록), `spot`(무작위 빈 자리). 닫힌 구석은 빈 자리로 치지 않는다. 숫자만 다루므로 Edit에서 테스트한다.
+- `BotBrain`은 자기 진영에 머물지 않는다. 상대가 보이고 62스터드 안이면 22~46을 지키며 옆으로 움직이고, 아니면 상대 가까운 자리까지 길을 따라간다. 80스터드보다 먼 상대에게는 던지지 않는다. 벽에 튕기는 각도는 방향 12개를 실제로 튕겨 보고 고른다 (위로 넘기는 던지기는 22.4) (전에는 옆벽에 비춘 자리를 겨눴다). `Snapshot`에서 `center`와 `homeSign`이 없어지고 `ways`가 생겼다. `castWall`은 거리와 함께 법선도 돌려준다.
+
+### 21.4 같이 바뀐 수치
+
+| 수치 | 전 | 지금 | 까닭 |
+|---|---|---|---|
+| `ArenaWalkSpeed` | 18 | 22 | 만나기까지 걷는 시간 |
+| `ReturnSpeed` | 140 | 200 | 멀리 간 원반이 돌아오는 시간 |
+| `SuddenDeathAfter` | 25 | 45 | 병원 2대2는 만나는 데만 7초쯤 걸린다. 로딩 팁의 숫자도 같이 바꿨다 |
+| `ArenaSpacing` | 400 | 600 | 맵이 커져서 |
+| `DiscRange` (새로) | 160 (`ArenaLength`의 2배) | 800 | 원반을 회수하는 거리 |
+| `ThreatReach` (새로) | 160 | 160 | 나에게 오는 원반의 경고. 맵 크기에 묶이지 않게 따로 뺐다 |
+
+원반 속도, 맞는 거리, 받아치기, 대시는 그대로다. 튕기는 횟수는 22.1에서 바뀌었다.
+
+### 21.5 벽 비치기
+
+- 벽이 수백 개라 `SeeThrough`는 먼 벽을 먼저 거른다. 투명한 판정 상자에 붙은 소품은 0.65까지만 비친다 (원반이 튕기는 것이 보여야 한다). 이름이 `Ceiling`으로 시작하는 것은 안 비친다. 바깥벽 뒤의 장식은 자기 조각의 양 끝에서 10스터드까지만 같이 비친다.
+- 맵을 더하면 `Controllers.Transition`의 `ARENAS`에 이름과 한 줄을 더한다.
+
+## 22. 세 축 원반과 올라가는 곳 (2026-12-30)
+
+사용자가 정했다: "그냥 애초에 3개의 축을 싹 다 쓰는 그런 원반으로 해보자고". 천장이 있는 맵만 다르게 하면 헷갈리므로 모든 맵이 같은 규칙이다. 맵이 단순하니 올라가는 곳도 넣으라고 했다.
+
+### 22.1 비행과 튕김
+
+- `DiscMath`는 전부 세 축으로 계산한다. `sanitizeAim`은 위아래를 남기고(기울기의 사인 0.985까지) 이상한 값만 거른다. `reflect`는 닿은 면의 법선으로 튕긴다. 벽, 바닥, 천장, 경사면을 가리지 않는다.
+- `Spherecast`는 경기장 Model 전체를 본다. 원반을 막는 것은 `Floor`, `Walls`, `Raised`, `Shell`, `Ceiling`이고, `Blocks`, `Spawns`, `Decor`는 `CanQuery`가 꺼져 있다. **맵에 폴더나 파트를 더할 때 이것을 지키지 않으면 원반이 장식에 튕긴다.** `Kit.close`가 맵을 닫을 때 한 번에 맞춘다.
+- 하늘이 열린 마당은 높이 26에 그물이 있다 (`Kit.net`). 벽(16) 위부터 그물까지 옆도 막혀 있다. 귀퉁이를 비스듬히 자르는 높은 벽 위에는 `Kit.netWall`을 이어 붙인다. 안 하면 원반과 사람이 벽 뒤 빈 곳으로 빠진다.
+- 튕기는 횟수: 보통 3 → 4, 서든데스 5 → 6. 바닥과 천장에도 세므로 하나씩 늘렸다.
+- 맞음: 몸은 루트 아래 `BodyLow`(2.2)부터 위 `BodyHigh`(1.4)까지의 선분이고, 원반 가운데가 `HitRadius`(2.7) 안에 들어오면 맞는다. 받아치기도 같은 선분에서 `ParryRadius`를 잰다. 회수되는 원반도 세 축으로 돌아온다.
+
+### 22.2 조준과 화면
+
+- 던지는 방향은 내 손(루트 + `Hand`)에서 **십자선이 가리키는 지점**으로 뻗는다 (`Input.aimFromView`). 그 지점은 카메라에서 쏜 광선이 처음 닿는 벽이나 상대다. 카메라와 나 사이의 비친 벽은 건너뛴다. 10스터드보다 가까우면 방향이 튀어서 10으로 친다.
+- 미리보기(`Input.AimPreview`): 손에서 뻗는 선, 닿는 면에 붙은 고리, 튕긴 뒤 14스터드.
+- 원반은 나는 길을 따라 기울고, 바로 아래 바닥에 밝은 점(`DiscSpot`)이 따라다닌다. 공중에 뜬 원반이 어디쯤 있는지 알게 하려는 것이다. 경고색도 세 축으로 판정한다.
+- 카메라의 시작 각도는 매치 -1.5도, 로비 -3.5도다. 매치에서 더 내려다보면 십자선이 바닥을 가리켜서 첫 원반이 바닥에 박힌다.
+- 몸은 조준의 수평 방향만 본다.
+
+### 22.3 올라가는 곳
+
+| 맵 | 무엇이 있나 (높이) |
+|---|---|
+| 너른 | 양옆 단 둘(6)에 경사로 둘씩과 낮은 가림벽, 가운데 무대(4.5)에 경사로 둘 |
+| 기둥 | 가운데 둥근 단(3.6)에 경사로 둘, 양옆 단(6)에 경사로 둘씩 |
+| 수정 | 팀마다 왼쪽에 단(6)과 경사로, 가운데 양옆에 혼자 선 경사로(5). 여기에 맞은 원반은 위로 튄다 |
+| 병원 | 정원 옆 단(6), 창가 복도의 높은 길(6, 경사로 둘), 자재실의 하역대(5) |
+
+- 부품은 `ArenaKit`의 `deck`, `podium`, `ramp(name, base, x, z, turn, width, run, height)`다. 경사로 바닥의 화살표는 올라가는 쪽을 가리킨다. 연습장은 평평하다.
+- 단은 점프 높이(7.2)보다 낮아서 사람은 옆에서 뛰어오를 수도 있다. 봇은 경사로로만 올라간다.
+- 카메라: 내가 딛고 선 단은 카메라를 막는다(단 속에 파묻히지 않게). 등 뒤에 있는 다른 단은 벽처럼 비친다.
+
+### 22.4 봇
+
+- `NavGrid`의 칸에 높이가 있다. 한 칸에 2.2까지 올라가고 내려가는 것은 막지 않는다. 옆 칸이 1.2보다 높으면 벽으로 본다. 그래서 길이 방향을 탄다 (뛰어내리는 길은 한쪽으로만 난다). 빈 자리로 치는 것은 오고 갈 수 있는 칸뿐이다. `heightAt`이 바닥 높이를 준다.
+- `BotBrain`은 세 축으로 겨눈다. 직선이 막히면 셋에 한 번쯤(`LOB_CHANCE` 0.35) 천장이나 그물에 튕겨 벽을 넘기고, 아니면 옆벽에 튕긴다. 상대보다 2.5 넘게 높은 자리를 조금 더 좋아한다. 상대가 점프한 동안에는 땅에 선 것으로 보고 자리를 고른다. 겨누는 곳은 루트보다 0.8 위라 낮은 점프로는 못 넘는다.
+- 난이도 수치(`BotLevels`)는 그대로다.

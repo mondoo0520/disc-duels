@@ -11,10 +11,12 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local Cosmetics = require(ReplicatedStorage.Shared.Defs.Cosmetics)
 local EquipService = require(script.Parent.EquipService)
 local MatchState = require(ReplicatedStorage.Simulation.MatchState)
+local NavGrid = require(script.Parent.NavGrid)
 local ServerIntents = require(ReplicatedStorage.Simulation.ServerIntents)
 
 local COSMETIC_KINDS: { Cosmetics.Kind } = { "Disc", "Trail", "KO" }
 local TRAINER_AIM_INTERVAL = 0.1
+local GROUND_REACH = 14 -- studs below an enemy to look for the ground it jumped from
 
 -- Made up for this game. "봇" in front, so nobody takes them for a person.
 local NAMES = {
@@ -36,7 +38,8 @@ export type BrainSetup = {
 	botId: number,
 	slot: number,
 	folder: Folder, -- match folder
-	walls: Instance, -- the arena's Walls folder
+	arena: Model,
+	nav: NavGrid.Grid, -- of the arena template
 	center: Vector3, -- arena center
 	spawnAt: Vector3,
 	discs: { BasePart },
@@ -62,6 +65,7 @@ type Brain = {
 	-- Reused every frame
 	snapshot: BotBrain.Snapshot,
 	threat: BotBrain.Threat,
+	solids: RaycastParams, -- everything that stops discs in this arena
 	intent: ServerIntents.BotIntent,
 }
 
@@ -135,18 +139,49 @@ end
 
 -- Brain ----------------------------------------------------------------------
 
-local function makeCastWall(walls: Instance): BotBrain.CastWall
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { walls }
-	return function(from: Vector3, dir: Vector3, distance: number): number?
+local function makeCastWall(params: RaycastParams): BotBrain.CastWall
+	return function(from: Vector3, dir: Vector3, distance: number): (number?, Vector3?)
 		local hit = workspace:Spherecast(from, Config.DiscRadius, dir * distance, params)
-		return if hit then hit.Distance else nil
+		if hit then
+			return hit.Distance, hit.Normal
+		end
+		return nil, nil
 	end
+end
+
+-- The grid of the template, moved to where this arena stands.
+local function makeWays(grid: NavGrid.Grid, center: Vector3): BotBrain.Ways
+	local rise = Vector3.yAxis * Config.RootHeight -- NavGrid knows the ground and the feet, the brain the roots
+	local function toGrid(root: Vector3): Vector3
+		return root - center - rise
+	end
+	return {
+		canWalk = function(from: Vector3, to: Vector3): boolean
+			local a, b = toGrid(from), toGrid(to)
+			return NavGrid.canWalk(grid, a.X, a.Z, b.X, b.Z, a.Y)
+		end,
+		route = function(from: Vector3, to: Vector3): { Vector3 }?
+			local a, b = toGrid(from), toGrid(to)
+			local path = NavGrid.route(grid, a.X, a.Z, b.X, b.Z, a.Y, b.Y)
+			if path then
+				for i, point in path do
+					path[i] = center + point + rise
+				end
+			end
+			return path
+		end,
+		spot = function(around: Vector3, least: number, most: number, rng: Random): Vector3?
+			local point = NavGrid.spot(grid, around.X - center.X, around.Z - center.Z, least, most, rng)
+			return if point then center + point + rise else nil
+		end,
+	}
 end
 
 -- The brain lives until BotService.remove.
 function BotService.startBrain(setup: BrainSetup)
+	local solids = RaycastParams.new()
+	solids.FilterType = Enum.RaycastFilterType.Include
+	solids.FilterDescendantsInstances = { setup.arena }
 	brains[setup.botId] = {
 		botId = setup.botId,
 		slot = setup.slot,
@@ -164,14 +199,14 @@ function BotService.startBrain(setup: BrainSetup)
 		snapshot = {
 			now = 0,
 			myPos = setup.spawnAt,
-			center = setup.center,
-			homeSign = if setup.spawnAt.Z >= setup.center.Z then 1 else -1,
 			hasDisc = false,
 			enemyPos = nil,
 			enemyVelocity = Vector3.zero,
-			castWall = makeCastWall(setup.walls),
+			castWall = makeCastWall(solids),
+			ways = makeWays(setup.nav, setup.center),
 		},
 		threat = { slot = 0, attackId = 0, pos = Vector3.zero, dir = Vector3.zero, speed = 0 },
+		solids = solids,
 		intent = {},
 	}
 end
@@ -204,6 +239,11 @@ local function lookForEnemy(brain: Brain)
 				s.enemyVelocity = root.AssemblyLinearVelocity
 			end
 		end
+	end
+	local at = s.enemyPos
+	local ground = if at then workspace:Raycast(at, Vector3.new(0, -GROUND_REACH, 0), brain.solids) else nil
+	if at and ground and at.Y - ground.Position.Y > Config.RootHeight then
+		s.enemyPos = ground.Position + Vector3.yAxis * Config.RootHeight
 	end
 end
 
@@ -255,7 +295,7 @@ local function stepTrainer(brain: Brain, now: number)
 	lookForEnemy(brain)
 	local s, intent = brain.snapshot, brain.intent
 	local enemyPos = s.enemyPos
-	local offset = if enemyPos then (enemyPos - s.myPos) * Vector3.new(1, 0, 1) else Vector3.zero
+	local offset = if enemyPos then enemyPos - s.myPos else Vector3.zero
 	intent.aim = if offset.Magnitude > 0.05 then offset.Unit else nil
 	intent.throw = intent.aim ~= nil and now >= brain.nextThrowAt and holdsDisc(brain)
 	if intent.throw then

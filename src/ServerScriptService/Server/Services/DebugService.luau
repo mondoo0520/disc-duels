@@ -64,7 +64,7 @@ function DebugService.start()
 			if id ~= 0 and folder:GetAttribute("Team" .. other) ~= myTeam then
 				local root = MatchState.getRoot(id) :: BasePart?
 				if root then
-					return flatten(root.Position - myRoot.Position)
+					return (root.Position - myRoot.Position).Unit
 				end
 			end
 		end
@@ -76,8 +76,8 @@ function DebugService.start()
 		if not folder then
 			return false, "not in a match"
 		end
-		local aim = if typeof(dir) == "Vector3" then flatten(dir) else directionToOpponent(folder, slot)
-		if not aim then
+		local aim = if typeof(dir) == "Vector3" then dir.Unit else directionToOpponent(folder, slot)
+		if not aim or aim ~= aim then
 			return false, "no direction"
 		end
 		ServerIntents.forceThrow(id, aim)

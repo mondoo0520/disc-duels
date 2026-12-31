@@ -8,18 +8,22 @@ local Config = {
 
 	-- Disc flight
 	DiscRadius = 1.2, -- sphere radius used for wall casts
-	DiscHeight = 3, -- flight plane above the arena floor (match attribute DiscY)
+	Hand = Vector3.new(0, -0.2, 0), -- from the root to where a throw starts. The disc flies wherever the thrower looks
 	DiscSpeed = 90,
 	MaxDiscSpeed = 220,
-	MaxBounces = 3, -- the 4th wall contact starts the return
+	MaxBounces = 4, -- off walls, floors and ceilings alike; the 5th contact starts the return
 	WallSkin = 0.05, -- push-off distance after a bounce
 	ThrowOffset = 2.5, -- the disc starts this far in front of the thrower
 	ThrowWindup = 0.1, -- short tell before the disc leaves the hand
-	ReturnSpeed = 140,
-	CatchRadius = 3, -- a returning disc is caught inside this horizontal distance
+	ReturnSpeed = 200,
+	DiscRange = 800, -- farther from its owner's seat than this a flying disc turns back, wherever it is
+	CatchRadius = 3, -- a returning disc is caught inside this distance
 
 	-- Hit
-	HitRadius = 2.7, -- horizontal distance from disc center to root that counts as a hit
+	-- A body is an upright line around the root. The disc hits when its center comes this close to the line.
+	HitRadius = 2.7,
+	BodyLow = 2.2, -- the line starts this far below the root (the feet are 3.2 below it) ..
+	BodyHigh = 1.4, -- .. and ends this far above it
 
 	-- Parry (M2)
 	-- Wide on purpose (contract 18.1): with ParryGrace a press counts from 0.47 s before the touch to 0.15 s after it.
@@ -35,12 +39,12 @@ local Config = {
 	DashCooldown = 3,
 
 	-- Sudden death (M2)
-	SuddenDeathAfter = 25,
-	SuddenMaxBounces = 5,
+	SuddenDeathAfter = 45, -- long enough to meet on the largest map
+	SuddenMaxBounces = 6,
 	SuddenSpeedMul = 1.3,
 
 	-- Movement
-	ArenaWalkSpeed = 18,
+	ArenaWalkSpeed = 22,
 	LobbyWalkSpeed = 32, -- the lobby is large
 
 	-- Match flow
@@ -90,12 +94,13 @@ local Config = {
 	PracticeBotZ = 15,
 
 	-- Arena (template is built around the origin, clones are placed by MatchService)
+	-- Size of the practice arena and of the test rooms. Match arenas carry their own half sizes (contract 20).
 	ArenaLength = 80,
 	ArenaWidth = 50,
 	ArenaWallHeight = 16,
 	ArenaOrigin = Vector3.new(0, 0, 1000),
-	ArenaSpacing = 400,
-	CoverHeight = 9, -- inner walls; taller than a jump so nobody stands on them
+	ArenaSpacing = 600,
+	CoverHeight = 9, -- inner walls; taller than a jump, so only somebody on a deck gets on top of one
 
 	-- Characters
 	RootHeight = 3.2, -- bot root height above the floor
@@ -106,10 +111,11 @@ local Config = {
 	TrailTime = 0.5,
 	TeamColorMine = Color3.fromRGB(64, 200, 255),
 	TeamColorEnemy = Color3.fromRGB(255, 120, 48),
+	ThreatReach = 160, -- a disc on its way to me warns from this far away
 	ThreatColor = Color3.fromRGB(255, 60, 90),
 
 	-- Bots, index = difficulty 1..3. aimError is degrees, the rest seconds or ratios.
-	-- bankChance: throws off a side wall. dodgeChance: dashes aside instead of a parry. lead: 0..1 aim ahead.
+	-- bankChance: throws off a wall. dodgeChance: dashes aside instead of a parry. lead: 0..1 aim ahead.
 	BotLevels = {
 		{
 			think = 0.25,
