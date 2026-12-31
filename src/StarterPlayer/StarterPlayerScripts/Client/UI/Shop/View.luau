@@ -7,24 +7,21 @@ local Kit = require(script.Parent.Parent:WaitForChild("Kit")) :: any
 local Catalog = require(script.Parent:WaitForChild("Catalog")) :: any
 local Detail = require(script.Parent:WaitForChild("Detail")) :: any
 local Model = require(script.Parent:WaitForChild("Model")) :: any
-local Products = require(script.Parent:WaitForChild("Products")) :: any
-local Dock = require(script.Parent.Parent:WaitForChild("LobbyHud"):WaitForChild("Dock")) :: any
 
 local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
 local LOADING_HEIGHT = 36
 local PAGE = {
-	pc = { pad = 20, gap = 16, detail = 400, products = 24 },
-	tablet = { pad = 20, gap = 16, detail = 400, products = 24 },
-	phone = { pad = 14, gap = 16, detail = 353, products = 14 },
+	pc = { pad = 20, gap = 16, detail = 400 },
+	tablet = { pad = 20, gap = 16, detail = 400 },
+	phone = { pad = 14, gap = 16, detail = 353 },
 }
 
 export type Handlers = {
 	onTab: (index: number) -> (),
 	onPick: (item: any) -> (),
 	onAct: () -> (),
-	onPacks: () -> (),
-	onPrompt: (key: string) -> (),
+	onPasses: () -> (),
 }
 
 local View = {}
@@ -48,6 +45,12 @@ function View.build(parent: Instance, handlers: Handlers)
 
 	local coins = Kit.newCoins(window.right, TEXT.Strong)
 	coins.frame.LayoutOrder = 1
+	local passes = Kit.newButton(window.right, "Passes", "패스", "Second", "Crown")
+	passes.button.LayoutOrder = 2
+	passes.onPress(handlers.onPasses)
+	Kit.onLayout(passes.button, function()
+		passes.button.Size = UDim2.fromOffset(136, Kit.touch(56))
+	end)
 	local header = window.title.Parent :: Frame
 	local tabRow = Kit.group(frame, "TabRow")
 	local tabs = Kit.newTabs(tabRow, Model.TABS, handlers.onTab)
@@ -63,18 +66,10 @@ function View.build(parent: Instance, handlers: Handlers)
 	local looks = Kit.group(content, "Cosmetics")
 	local looksPad = Kit.pad(looks, 20, 20)
 	local gridArea = Kit.group(looks, "Grid")
-	local detail = Detail.new(looks, handlers.onAct, handlers.onPacks)
+	local detail = Detail.new(looks, handlers.onAct, handlers.onPasses)
 	detail.frame.AnchorPoint = Vector2.new(1, 0)
 	detail.frame.Position = UDim2.fromScale(1, 0)
-	local productsArea = Kit.group(content, "ProductsArea", { Visible = false })
-	local productsPad = Kit.pad(productsArea, 24, 24)
-	local products = Products.new(productsArea, handlers.onPrompt)
 
-	local function setPad(padding: UIPadding, units: number)
-		local side = UDim.new(0, units)
-		padding.PaddingLeft, padding.PaddingRight = side, side
-		padding.PaddingTop, padding.PaddingBottom = side, side
-	end
 	Kit.onLayout(frame, function(class)
 		local page = (PAGE :: any)[class]
 		local phone = class == "phone"
@@ -93,32 +88,26 @@ function View.build(parent: Instance, handlers: Handlers)
 		line.Size = UDim2.new(1, 0, 0, 2)
 		window.body.Position = UDim2.fromOffset(0, top + 2)
 		window.body.Size = UDim2.new(1, 0, 1, -top - 2)
-		setPad(looksPad, page.pad)
-		setPad(productsPad, page.products)
+		local side = UDim.new(0, page.pad)
+		looksPad.PaddingLeft, looksPad.PaddingRight = side, side
+		looksPad.PaddingTop, looksPad.PaddingBottom = side, side
 		detail.frame.Size = UDim2.new(0, page.detail, 1, 0)
 		gridArea.Size = UDim2.new(1, -page.detail - page.gap, 1, 0)
 	end)
 
 	local toast = Kit.newToast(gui)
 	toast.frame.ZIndex = 5
-	-- In the header while the window is open, so no price is covered. A purchase can finish after the window was
-	-- closed: the message sits above the lobby menu then.
-	local function placeToast()
-		toast.frame.Position = if frame.Visible
-			then UDim2.new(0.5, 0, 0.5, -frame.Size.Y.Offset / 2 + 68)
-			else UDim2.new(0.5, 0, 1, -Dock.top(Kit.device()))
-	end
-	Kit.onLayout(toast.frame, placeToast)
-	frame:GetPropertyChangedSignal("Visible"):Connect(placeToast)
+	-- In the header, so no price is covered.
+	Kit.onLayout(toast.frame, function()
+		toast.frame.Position = UDim2.new(0.5, 0, 0.5, -frame.Size.Y.Offset / 2 + 68)
+	end)
 
 	local catalogs: { [number]: any } = {} -- built the first time a tab is seen
 	local shownTab = 0
 
 	local function defaultTarget(tab: number, chosen: string?): GuiObject?
 		local target: GuiObject? = nil
-		if tab == Model.PRODUCTS_TAB then
-			target = products.firstButton()
-		elseif catalogs[tab] and chosen then
+		if catalogs[tab] and chosen then
 			target = catalogs[tab].button(chosen)
 		end
 		return target or tabs.frame:FindFirstChild("Tab" .. tab) :: GuiObject?
@@ -139,25 +128,17 @@ function View.build(parent: Instance, handlers: Handlers)
 			content.Position = UDim2.fromOffset(0, shift)
 			content.Size = UDim2.new(1, 0, 1, -shift)
 
-			local inProducts = tab == Model.PRODUCTS_TAB
 			if tab ~= shownTab then
 				shownTab = tab
 				tabs.pick(tab)
-				looks.Visible = not inProducts
-				productsArea.Visible = inProducts
-				if not inProducts and not catalogs[tab] then
+				if not catalogs[tab] then
 					catalogs[tab] = Catalog.new(gridArea, Model.KINDS[tab], handlers.onPick)
 				end
 				for index, catalog in catalogs do
 					catalog.frame.Visible = index == tab
 				end
-				if inProducts then
-					products.loadPrices()
-				end
 			end
-			if inProducts then
-				products.render(view, locked)
-			elseif chosen then
+			if chosen then
 				catalogs[tab].render(view, chosen)
 				local item = Model.item(Model.KINDS[tab], chosen)
 				detail.render(item, Model.action(item, view, locked))

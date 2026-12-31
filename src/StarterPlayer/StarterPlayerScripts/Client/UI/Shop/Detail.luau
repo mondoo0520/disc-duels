@@ -16,7 +16,7 @@ local GAPS = { -- above the name, above the note, above the button
 
 local Detail = {}
 
-function Detail.new(parent: Instance, onAct: () -> (), onPacks: () -> ())
+function Detail.new(parent: Instance, onAct: () -> (), onPasses: () -> ())
 	local frame = Kit.group(parent, "Detail")
 	local show = Kit.make("Frame", frame, { Name = "Show", BackgroundColor3 = COLOR.Picture })
 	Kit.round(show, Kit.RADIUS.Card)
@@ -44,7 +44,7 @@ function Detail.new(parent: Instance, onAct: () -> (), onPacks: () -> ())
 	local coin = act.button:FindFirstChild("Icon", true) :: GuiObject
 	local packs = Kit.newButton(frame, "Packs", "", "Off")
 	act.onPress(onAct)
-	packs.onPress(onPacks)
+	packs.onPress(onPasses)
 
 	local short = false
 	-- Stacked from the bottom up; the picture takes what is left.

@@ -20,6 +20,7 @@ local Windows = require(script:WaitForChild("Windows")) :: any
 local Play = Windows.load(script.Parent, "Play")
 local Quests = Windows.load(script.Parent, "Quests")
 local Shop = Windows.load(script.Parent, "Shop")
+local Passes = Windows.load(script.Parent, "Passes")
 local Settings = Windows.load(script.Parent, "Settings")
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
@@ -456,7 +457,7 @@ function LobbyHud.start()
 	startedAt = os.clock()
 	local refs = LobbyHud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	watchStats(refs)
-	for name, window in { play = Play, quests = Quests, shop = Shop, settings = Settings } do
+	for name, window in { play = Play, quests = Quests, shop = Shop, passes = Passes, settings = Settings } do
 		refs.dock[name].onPress(function()
 			window.open()
 			update(refs) -- the menu gives way at once

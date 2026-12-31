@@ -21,7 +21,7 @@ export type View = {
 export type Action = {
 	text: string,
 	style: string,
-	act: string?, -- "Buy", "Equip" or "Products"
+	act: string?, -- "Buy", "Equip" or "Products" (opens the pass window)
 	coin: boolean, -- coin icon in front of the text
 	note: string, -- line above the button
 	short: boolean, -- not enough coins
@@ -33,8 +33,7 @@ local SOURCE_ORDER = { Default = 0, Coins = 1, Level = 2, Pass = 3 }
 local Model = {}
 
 Model.KINDS = { "Disc", "Trail", "KO" }
-Model.TABS = { "원반 스킨", "궤적", "KO 이펙트", "코인·패스" }
-Model.PRODUCTS_TAB = 4
+Model.TABS = { "원반 스킨", "궤적", "KO 이펙트" }
 -- The list of owned ids is not here: it is the StringValue Owned under the player (LongValue).
 Model.ATTRIBUTES = {
 	"Coins",
@@ -123,7 +122,7 @@ function Model.action(item: any, view: View, locked: boolean): Action
 		result.note = `지금 레벨 {view.level}`
 	elseif item.source == "Pass" then
 		local product = Products.get(item.pass)
-		result.text = "코인·패스 탭에서"
+		result.text = "패스 보기"
 		result.note = if product then `{product.name}에 들어 있어요` else ""
 		result.act = "Products"
 		result.style = "Second"
@@ -193,8 +192,8 @@ function Model.settled(action: string, kind: string?, id: string?, view: View): 
 	return true
 end
 
-function Model.products(): { any }
-	return Products.list()
+function Model.products(kind: string): { any }
+	return Products.list(kind)
 end
 
 function Model.productName(key: any): string?
@@ -202,14 +201,16 @@ function Model.productName(key: any): string?
 	return if product then product.name else nil
 end
 
--- Text and style of a product button.
-function Model.product(product: any, view: View, locked: boolean): (string, string)
+-- Text and style of a product button. `robux` is the price on Roblox, nil until it is known.
+-- The price stays on an owned pass: the owner of the game owns every pass and still wants to see what it costs.
+function Model.product(product: any, view: View, robux: number?): (string, string)
+	local price = if robux then `{Kit.comma(robux)} 로벅스` else nil
 	if view.passes[product.key] then
-		return "가짐", "Off"
+		return if price then `가짐 · {price}` else "가짐", "Off"
 	elseif not Products.isReady(product.key) then
 		return Kit.SOON, "Off"
 	end
-	return "사기", if view.ready and not locked then "Second" else "Off"
+	return price or "사기", if view.ready then "Buy" else "Off"
 end
 
 function Model.packsReady(): boolean

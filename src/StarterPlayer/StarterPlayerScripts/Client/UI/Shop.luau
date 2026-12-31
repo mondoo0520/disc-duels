@@ -16,6 +16,7 @@ local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForC
 local Model = require(script:WaitForChild("Model")) :: any
 local View = require(script:WaitForChild("View")) :: any
 local Windows = require(script.Parent:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
+local Passes = Windows.load(script.Parent, "Passes") -- game passes and coin packs have their own window
 
 local POLL = 0.1
 local PROMPT_DISTANCE = 8 -- a duel pad starts 7.5 studs from the kiosk; its people should not get the prompt
@@ -35,7 +36,6 @@ type Pending = {
 	action: string,
 	kind: string?,
 	id: string?,
-	key: string?,
 	sent: number,
 	answered: boolean,
 	ok: boolean,
@@ -133,7 +133,7 @@ local function queueDraw()
 	end)
 end
 
-local function ask(action: string, kind: string?, id: string?, key: string?)
+local function ask(action: string, kind: string, id: string)
 	if pending or not opened then
 		return
 	end
@@ -142,18 +142,13 @@ local function ask(action: string, kind: string?, id: string?, key: string?)
 		action = action,
 		kind = kind,
 		id = id,
-		key = key,
 		sent = os.clock(),
 		answered = false,
 		ok = false,
 		held = if selected and Kit.holdsSelection(refs.window.frame) then selected else nil,
 	}
 	pending = mine
-	if key then
-		send(action, key)
-	else
-		send(action, kind, id)
-	end
+	send(action, kind, id)
 	draw()
 	task.delay(LOCK_TIME, release, mine)
 end
@@ -176,6 +171,12 @@ local function setTab(index: number)
 	end
 end
 
+local function openPasses()
+	if Passes then
+		Passes.open() -- closes this window
+	end
+end
+
 local handlers = {
 	onTab = setTab,
 	onPick = function(item: any)
@@ -191,7 +192,7 @@ local handlers = {
 		end
 		local act = Model.action(Model.item(kind, id), view, pending ~= nil).act
 		if act == "Products" then
-			setTab(Model.PRODUCTS_TAB)
+			openPasses()
 		elseif act then
 			if act == "Buy" then
 				notePick() -- the card may have been picked for the player
@@ -199,38 +200,27 @@ local handlers = {
 			ask(act, kind, id)
 		end
 	end,
-	onPacks = function()
-		setTab(Model.PRODUCTS_TAB)
-	end,
-	onPrompt = function(key: string)
-		ask("Prompt", nil, nil, key)
-	end,
+	onPasses = openPasses,
 }
 
 local function onResult(result: any)
-	if type(result) ~= "table" then
-		return
+	if type(result) ~= "table" or (result.action ~= "Buy" and result.action ~= "Equip") then
+		return -- Robux purchases belong to the pass window
 	end
 	local mine = pending
-	if mine and mine.action == result.action and mine.id == result.id and mine.key == result.key then
+	if mine and mine.action == result.action and mine.id == result.id then
 		mine.answered = true
 		mine.ok = result.ok == true
 		tryRelease()
 	end
 
 	local text: string? = nil
-	if result.action == "Purchased" then
-		local name = Model.productName(result.key)
-		text = if name then `샀어요: {name}` else "샀어요"
-	elseif result.ok then
-		text = if result.action == "Buy" then "샀어요" elseif result.action == "Equip" then "꼈어요" else nil
-	elseif result.action == "Prompt" and result.reason == "NotReady" and view and view.ready then
-		text = "아직 준비 중이에요"
+	if result.ok then
+		text = if result.action == "Buy" then "샀어요" else "꼈어요"
 	else
 		text = (REASONS :: any)[result.reason] -- TooFast has no text
 	end
-	-- A Robux purchase can finish after the window was closed. Never during a fight.
-	if text and (opened or (result.action == "Purchased" and not Arena.current())) then
+	if text and opened then
 		refs.toast.show(text)
 	end
 end

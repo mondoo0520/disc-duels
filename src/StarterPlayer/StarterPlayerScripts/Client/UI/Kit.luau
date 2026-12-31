@@ -18,7 +18,7 @@
 --   Kit.textSize(tokenSize)              TextSize to write by hand; Kit.label already does it
 --   Kit.panel, Kit.group (invisible), Kit.dim(parent, transparency), Kit.icon(parent, kind, props?)
 --   Kit.newButton(parent, name, text, style, icon?) -> { button, set(text, style?), onPress(fn) }
---        styles: "Main" (one per screen), "Second", "Off" (not pressable). Kit.SOON is the "coming soon" text.
+--        styles: "Main" (one per screen), "Second", "Buy" (costs Robux), "Off" (not pressable). Kit.SOON is the "coming soon" text.
 --   Kit.newTabs(parent, names, onPick) -> { frame, pick(index) }
 --   Kit.newWindow(parent, title) -> { dim, frame, title, right, body, onClose(fn), setOpen(on) }
 --   Kit.newMeter(parent, name, height) -> { frame, set(ratio) }
@@ -208,8 +208,10 @@ end
 local BUTTON_LOOK = {
 	Main = { back = COLOR.Text, text = COLOR.Base },
 	Second = { back = COLOR.Card, text = COLOR.Text },
+	Buy = { back = COLOR.Win, text = COLOR.Base },
 	Off = { back = COLOR.Off, text = COLOR.OffText },
 }
+local OWN_COLOR = { Coin = true, Crown = true } -- icons that keep their color on a button
 
 function Kit.newButton(parent: Instance?, name: string, text: string, style: string, icon: string?): Button
 	local button = Shapes.make("TextButton", nil, {
@@ -241,7 +243,7 @@ function Kit.newButton(parent: Instance?, name: string, text: string, style: str
 			else look.back
 		local color = if pressed then COLOR.Base else look.text
 		label.TextColor3 = color
-		if picture and icon ~= "Coin" then
+		if picture and not OWN_COLOR[icon :: string] then
 			Shapes.tint(picture, color)
 		end
 		line.Enabled = current == "Second"

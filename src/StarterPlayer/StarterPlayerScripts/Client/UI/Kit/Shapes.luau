@@ -195,6 +195,20 @@ function DRAW.Coin(icon)
 	;(ring:FindFirstChildOfClass("UIStroke") :: UIStroke).Color = COLOR.CoinMark
 end
 
+function DRAW.Crown(icon) -- three points on a band, always gold
+	corner(blob(icon, 0.5, 0.8, 0.8, 0.18), 0.3)
+	corner(blob(icon, 0.5, 0.62, 0.7, 0.26), 0.1)
+	blob(icon, 0.5, 0.44, 0.24, 0.6)
+	blob(icon, 0.22, 0.52, 0.2, 0.52, -18)
+	blob(icon, 0.78, 0.52, 0.2, 0.52, 18)
+	for _, x in { 0.12, 0.5, 0.88 } do
+		blob(icon, x, if x == 0.5 then 0.14 else 0.27, 0.18, 0.18)
+	end
+	for _, shape in icon:GetChildren() do
+		(shape :: Frame).BackgroundColor3 = COLOR.Coin
+	end
+end
+
 function DRAW.Shop(icon) -- stall with an awning
 	corner(blob(icon, 0.5, 0.65, 0.72, 0.46), 0.1)
 	corner(blob(icon, 0.5, 0.26, 0.88, 0.28), 0.3)
@@ -293,7 +307,7 @@ function Shapes.icon(parent: Instance?, kind: string, props: Props?): Frame
 	return icon
 end
 
--- Recolors an icon. Do not use on "Coin".
+-- Recolors an icon. Do not use on "Coin" and "Crown".
 function Shapes.tint(icon: Instance, color: Color3)
 	for _, shape in icon:GetChildren() do
 		if shape:IsA("Frame") and shape.Name == "Shape" then

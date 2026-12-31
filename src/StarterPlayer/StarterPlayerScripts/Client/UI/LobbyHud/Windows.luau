@@ -1,5 +1,5 @@
 --!strict
--- The windows of the lobby (missions, play, shop, settings) know each other only through this list:
+-- The windows of the lobby (missions, play, shop, passes, settings) know each other only through this list:
 -- one that opens closes the others, and the lobby bar hides while any of them is open.
 
 type Entry = { isOpen: () -> boolean, close: () -> () }

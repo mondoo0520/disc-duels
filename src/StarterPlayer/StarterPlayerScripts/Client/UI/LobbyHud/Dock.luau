@@ -1,5 +1,5 @@
 --!strict
--- Menu at the bottom center of the lobby: a wide play button, then missions, shop and settings.
+-- Menu at the bottom center of the lobby: a wide play button, then missions, shop, passes and settings.
 -- Only draws and hands out its buttons; LobbyHud decides when it is on screen and what a press does.
 -- On a phone it stays between the thumbstick and the jump button (the middle 45% of the width).
 
@@ -11,7 +11,7 @@ local TEXT = Kit.TEXT
 local LOOK = {
 	pc = { play = 250, tile = 104, height = 92, gap = 12, bottom = 18, icon = 36 },
 	tablet = { play = 250, tile = 104, height = 88, gap = 12, bottom = 14, icon = 34 },
-	phone = { play = 200, tile = 84, height = 72, gap = 10, bottom = 6, icon = 28 },
+	phone = { play = 170, tile = 84, height = 72, gap = 10, bottom = 6, icon = 28 },
 }
 
 local Dock = {}
@@ -46,7 +46,8 @@ function Dock.build(parent: Instance)
 	play.button.Content.Label.TextSize = Kit.textSize(TEXT.Title)
 	local quests = newTile(frame, "QuestsButton", "미션", "Mission", 2)
 	local shop = newTile(frame, "ShopButton", "상점", "Shop", 3)
-	local settings = newTile(frame, "SettingsButton", "설정", "Gear", 4)
+	local passes = newTile(frame, "PassesButton", "패스", "Crown", 4)
+	local settings = newTile(frame, "SettingsButton", "설정", "Gear", 5)
 
 	Kit.onLayout(frame, function(class)
 		local look = (LOOK :: any)[class]
@@ -56,7 +57,7 @@ function Dock.build(parent: Instance)
 		frame.Size = UDim2.fromOffset(0, height)
 		play.button.Size = UDim2.fromOffset(look.play, height)
 		play.button.Content.Icon.Size = UDim2.fromOffset(look.icon, look.icon)
-		for _, tile in { quests, shop, settings } do
+		for _, tile in { quests, shop, passes, settings } do
 			tile.button.Size = UDim2.fromOffset(Kit.touch(look.tile), height)
 			tile.button.Content.Icon.Size = UDim2.fromOffset(look.icon, look.icon)
 		end
@@ -66,9 +67,10 @@ function Dock.build(parent: Instance)
 		play = play,
 		quests = quests,
 		shop = shop,
+		passes = passes,
 		settings = settings,
 		refresh = function()
-			for _, button in { play, quests, shop, settings } do
+			for _, button in { play, quests, shop, passes, settings } do
 				button.refresh()
 			end
 		end,
