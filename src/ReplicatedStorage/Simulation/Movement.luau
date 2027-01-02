@@ -1,9 +1,10 @@
 --!strict
--- Walk speed, facing and dash. The only place in the game that writes Humanoid.WalkSpeed and AutoRotate.
+-- Walk speed, facing and the skill slot (the dash, or what the player put in its place: Defs.Skills). The only place in the game that writes Humanoid.WalkSpeed and AutoRotate.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local Skills = require(ReplicatedStorage.Shared.Defs.Skills)
 local DiscMath = require(script.Parent.DiscMath)
 local Inputs = require(script.Parent.Inputs)
 local MatchState = require(script.Parent.MatchState)
@@ -55,19 +56,39 @@ local function updateFacing(match: Folder, slot: number, root: BasePart, aim: Ve
 	end
 end
 
--- Starts a dash if the rules allow it now. Without `dir` it follows the movement, or the facing.
-function Movement.tryDash(match: Folder, humanoid: Humanoid, root: BasePart, dir: Vector3?): boolean
+-- My own throw is in the air and nobody has sent it back.
+local function canRecall(match: Folder, slot: number): boolean
+	local disc = MatchState.getDisc(match, slot)
+	return disc ~= nil and disc:GetAttribute("State") == "Flying" and disc:GetAttribute("AttackSlot") == slot
+end
+
+-- Uses the skill in the slot if the rules allow it now. Without `dir` it follows the movement, or the facing.
+-- Discs reads Charge and RecallAsked. DashSeq counts every skill.
+function Movement.tryDash(match: Folder, slot: number, humanoid: Humanoid, root: BasePart, dir: Vector3?): boolean
 	local now = time()
+	local skill = Skills.get(root:GetAttribute("Skill"))
 	if not MatchState.canAct(match, root) or not Rules.isReady(now, root:GetAttribute("DashReadyAt") or 0) then
 		return false
 	end
 	local flat = (if dir then DiscMath.flatUnit(dir) else nil)
 		or DiscMath.flatUnit(humanoid.MoveDirection)
 		or DiscMath.flatUnit(root.CFrame.LookVector)
-	if flat == nil then
+	if flat == nil or (skill.recall and not canRecall(match, slot)) then
 		return false
 	end
-	local endsAt, readyAt = Rules.startDash(now)
+	local endsAt, readyAt = Rules.startDash(now, skill)
+	if skill.up then
+		local velocity = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(velocity.X, skill.up, velocity.Z)
+	end
+	if skill.sprint then
+		root:SetAttribute("SprintUntil", now + (skill.lasts or 0))
+	elseif skill.charge then
+		root:SetAttribute("Charge", skill.charge)
+		root:SetAttribute("ChargeUntil", now + (skill.lasts or 0))
+	elseif skill.recall then
+		root:SetAttribute("RecallAsked", true)
+	end
 	root:SetAttribute("DashDir", flat)
 	root:SetAttribute("DashEndsAt", endsAt)
 	root:SetAttribute("DashReadyAt", readyAt)
@@ -83,7 +104,9 @@ local function applyDash(root: BasePart, canAct: boolean, walkSpeed: number)
 	local velocity = root.AssemblyLinearVelocity
 	local vertical = Vector3.yAxis * velocity.Y
 	if canAct and not Rules.isDue(time(), endsAt) then
-		root.AssemblyLinearVelocity = (root:GetAttribute("DashDir") or Vector3.zero) * Config.DashSpeed + vertical
+		root.AssemblyLinearVelocity = (root:GetAttribute("DashDir") or Vector3.zero)
+				* Skills.get(root:GetAttribute("Skill")).speed
+			+ vertical
 		return
 	end
 	-- Drop back to walking speed at once, or a dash in the air would glide on.
@@ -111,6 +134,9 @@ function Movement.step(
 	if match then
 		canAct = MatchState.canAct(match, root)
 		walkSpeed = if canAct then Config.ArenaWalkSpeed * speedScale else 0
+		if Rules.isParryOpen(time(), root:GetAttribute("SprintUntil") or 0) then -- the same "until" rule
+			walkSpeed *= Skills.get(root:GetAttribute("Skill")).sprint or 1
+		end
 	end
 	if humanoid.WalkSpeed ~= walkSpeed then
 		humanoid.WalkSpeed = walkSpeed
@@ -126,7 +152,7 @@ function Movement.step(
 	if match and slot then
 		updateFacing(match, slot, root, aim)
 		if wantDash then
-			Movement.tryDash(match, humanoid, root, dashDir)
+			Movement.tryDash(match, slot, humanoid, root, dashDir)
 		end
 	end
 	applyDash(root, canAct, walkSpeed)

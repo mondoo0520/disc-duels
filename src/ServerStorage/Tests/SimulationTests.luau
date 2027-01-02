@@ -136,6 +136,9 @@ local function newWorld(isServer: boolean, mode: string?, id3: number?, id4: num
 		return {
 			UserId = userId,
 			Character = model,
+			GetAttribute = function(_self: any, name: string): any
+				return if name == "EquipSkill" then world.skill else nil
+			end,
 			FindFirstChild = function()
 				return context
 			end,
@@ -234,8 +237,9 @@ local function newWorld(isServer: boolean, mode: string?, id3: number?, id4: num
 	return world
 end
 
-local function liveWorld(mode: string?, id3: number?, id4: number?): any
+local function liveWorld(mode: string?, id3: number?, id4: number?, skill: string?): any
 	local w = newWorld(true, mode, id3, id4)
+	w.skill = skill
 	w.input.AimAction = south
 	w.run(1.1)
 	return w
@@ -399,6 +403,81 @@ do
 	w.intents.forceDash(BOT_ID, east)
 	w.run(2 * STEP)
 	check("forced dash", w.botRoot.AssemblyLinearVelocity.X > Config.DashSpeed - 0.1, w.botRoot.AssemblyLinearVelocity)
+	w.space:Destroy()
+end
+
+-- The other skills in the slot of the dash (contract 26.4)
+local function skillWorld(skill: string): any
+	return liveWorld(nil, nil, nil, skill)
+end
+do
+	local w = skillWorld("skill_leap")
+	w.tap("DashAction")
+	check("leap goes up", w.root.AssemblyLinearVelocity.Y > 50, w.root.AssemblyLinearVelocity)
+	check("leap cooldown", math.abs(w.root:GetAttribute("DashReadyAt") - w.now - 4) < 0.1)
+	w.space:Destroy()
+
+	w = skillWorld("skill_sprint")
+	w.tap("DashAction")
+	w.run(0.1)
+	check("sprint is faster", w.humanoid.WalkSpeed > Config.ArenaWalkSpeed * 1.4, w.humanoid.WalkSpeed)
+	w.run(2.1)
+	check("sprint ends", w.humanoid.WalkSpeed == Config.ArenaWalkSpeed, w.humanoid.WalkSpeed)
+	w.space:Destroy()
+
+	w = skillWorld("skill_blink")
+	w.tap("DashAction")
+	check("blink is quicker than a dash", w.root.AssemblyLinearVelocity.Magnitude > Config.DashSpeed * 1.3)
+	w.run(0.2)
+	check("blink stops", w.root.AssemblyLinearVelocity.Magnitude <= Config.ArenaWalkSpeed + 0.1)
+	w.space:Destroy()
+
+	local plain = skillWorld("skill_dash")
+	plain.tap("ThrowAction")
+	plain.run(Config.ThrowWindup)
+	local speed = plain.disc1:GetAttribute("Speed")
+	plain.space:Destroy()
+	w = skillWorld("skill_power")
+	w.tap("DashAction")
+	check("power stays on the spot", w.root.AssemblyLinearVelocity.Magnitude < 1)
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup)
+	check("power throw", w.disc1:GetAttribute("Speed") > speed * 1.2, `{w.disc1:GetAttribute("Speed")} against {speed}`)
+	check("the charge is gone", (w.root:GetAttribute("Charge") or "") == "")
+	w.space:Destroy()
+
+	w = skillWorld("skill_ricochet")
+	w.tap("DashAction")
+	w.run(5.2)
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup)
+	check("a charge runs out", w.disc1:GetAttribute("MaxBounces") == Config.MaxBounces, w.disc1:GetAttribute("MaxBounces"))
+	w.space:Destroy()
+	w = skillWorld("skill_ricochet")
+	w.tap("DashAction")
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup)
+	check("ricochet throw", w.disc1:GetAttribute("MaxBounces") == Config.MaxBounces + 3, w.disc1:GetAttribute("MaxBounces"))
+	w.space:Destroy()
+
+	w = skillWorld("skill_recall")
+	w.tap("DashAction")
+	check("recall waits for a disc in the air", w.root:GetAttribute("DashSeq") == 0)
+	w.input.AimAction = east
+	w.tap("ThrowAction")
+	w.run(Config.ThrowWindup + 2 * STEP)
+	check("disc is out", w.disc1:GetAttribute("State") == "Flying")
+	w.tap("DashAction")
+	w.run(STEP)
+	check("recall brings it back", w.disc1:GetAttribute("State") ~= "Flying" and w.root:GetAttribute("DashSeq") == 1, w.disc1:GetAttribute("State"))
+	w.space:Destroy()
+
+	w = newWorld(true)
+	w.skill = "skill_leap"
+	w.match:SetAttribute("Tutorial", true)
+	w.run(1.1)
+	check("the tutorial teaches the dash", w.root:GetAttribute("Skill") == "skill_dash")
+	check("bots dash", w.botRoot:GetAttribute("Skill") == "skill_dash")
 	w.space:Destroy()
 end
 

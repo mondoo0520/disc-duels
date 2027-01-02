@@ -46,6 +46,7 @@ local Config = loadModule(Shared.Config, {})
 local QuestDefs = loadModule(Shared.Defs.Quests, { Config = Config })
 local Cosmetics = loadModule(Shared.Defs.Cosmetics, { Config = Config })
 local Seasons = loadModule(Shared.Defs.Seasons, { Config = Config })
+local Growth = loadModule(Shared.Defs.Growth, { Cosmetics = Cosmetics })
 local LongValue = loadModule((Shared :: any).LongValue, {})
 local Profile = loadModule(Services.Profile, {})
 local MatchRules = loadModule(Services.MatchRules, {})
@@ -184,7 +185,7 @@ local function newWorld(options: any?): any
 			Shared = {
 				Config = { Name = "Config" },
 				LongValue = { Name = "LongValue" },
-				Defs = { Quests = { Name = "Quests" }, Cosmetics = { Name = "Cosmetics" }, Seasons = { Name = "Seasons" } },
+				Defs = { Quests = { Name = "Quests" }, Cosmetics = { Name = "Cosmetics" }, Seasons = { Name = "Seasons" }, Growth = { Name = "Growth" } },
 				Remotes = {
 					QuestRequest = { OnServerEvent = world.request },
 					SeasonRequest = { OnServerEvent = world.seasonRequest },
@@ -248,6 +249,7 @@ local function newWorld(options: any?): any
 		QuestRules = QuestRules,
 		Seasons = Seasons,
 		SeasonRules = SeasonRules,
+		Growth = Growth,
 		-- The real module on the folder that stands for the player's children.
 		LongValue = {
 			set = function(player: any, name: string, text: string)

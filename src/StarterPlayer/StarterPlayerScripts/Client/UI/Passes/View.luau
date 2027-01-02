@@ -110,6 +110,11 @@ function View.build(parent: Instance, onBuy: (key: string) -> ())
 	end
 	local coins = Kit.newCoins(window.right, TEXT.Strong)
 	coins.frame.LayoutOrder = 1
+	local gift = Kit.newButton(window.right, "Gift", "선물하기", "Second", "Box")
+	gift.button.LayoutOrder = 2
+	Kit.onLayout(gift.button, function()
+		gift.button.Size = UDim2.fromOffset(176, Kit.touch(56))
+	end)
 
 	local inner = Kit.group(window.body, "Inner")
 	local padding = Kit.pad(inner, 24, 24)
@@ -163,6 +168,7 @@ function View.build(parent: Instance, onBuy: (key: string) -> ())
 	gui.Parent = parent
 	return {
 		window = window,
+		gift = gift,
 		toast = toast,
 		render = function(view: any)
 			shown = view

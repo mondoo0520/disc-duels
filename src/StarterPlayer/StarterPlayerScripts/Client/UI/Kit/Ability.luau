@@ -8,6 +8,9 @@ local Shapes = require(script.Parent:WaitForChild("Shapes")) :: any
 local Tokens = require(script.Parent:WaitForChild("Tokens")) :: any
 local Abilities =
 	require(script.Parent.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Input"):WaitForChild("Abilities")) :: any
+local Cosmetics = (require :: any)(
+	game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Defs"):WaitForChild("Cosmetics")
+)
 local COLOR = Tokens.COLOR
 
 local COVER_TRANSPARENCY = 0.28
@@ -23,6 +26,9 @@ export type AbilityView = {
 	seconds: TextLabel,
 	name: TextLabel,
 	readyName: string,
+	icon: Frame,
+	iconLook: { [string]: any },
+	shownSkill: string?,
 	key: TextLabel,
 	shownTenths: number,
 	shownInput: Enum.PreferredInput?,
@@ -47,10 +53,11 @@ function Ability.newAbility(kind: string, parent: Instance, radius: UDim, touch:
 		BackgroundTransparency = Tokens.PANEL_TRANSPARENCY,
 	})
 	Shapes.round(frame, radius)
-	Shapes.icon(frame, kind, {
+	local iconLook = {
 		Position = if touch then UDim2.fromScale(0.27, 0.17) else UDim2.fromScale(0.33, 0.25),
 		Size = if touch then UDim2.fromScale(0.46, 0.46) else UDim2.fromScale(0.4, 0.4),
-	})
+	}
+	local icon = Shapes.icon(frame, kind, iconLook)
 
 	-- Dark cover that shrinks upwards while the cooldown runs out.
 	local cover = Shapes.make("Frame", frame, {
@@ -91,6 +98,9 @@ function Ability.newAbility(kind: string, parent: Instance, radius: UDim, touch:
 		seconds = seconds,
 		name = name,
 		readyName = readyName,
+		icon = icon,
+		iconLook = iconLook,
+		shownSkill = nil,
 		key = key,
 		shownTenths = 0,
 		shownInput = nil,
@@ -116,7 +126,23 @@ function Ability.drawCooldown(view: AbilityView, left: number, length: number)
 	end
 end
 
+-- The Dash cell is the skill slot: it takes the name and the picture of what is in it.
+function Ability.showSkill(view: AbilityView, id: string)
+	if view.shownSkill == id then
+		return
+	end
+	view.shownSkill = id
+	local item = Cosmetics.get("Skill", id)
+	view.readyName = item.name
+	view.name.Text = item.name
+	view.icon:Destroy()
+	view.icon = Shapes.icon(view.frame, item.look.icon, view.iconLook)
+end
+
 function Ability.showCooldown(view: AbilityView)
+	if view.kind == "Dash" then
+		Ability.showSkill(view, Abilities.skill())
+	end
 	Ability.drawCooldown(view, Abilities.cooldown(view.kind))
 end
 

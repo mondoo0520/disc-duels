@@ -6,6 +6,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")) :: any
+local Skills = require(ReplicatedStorage.Shared:WaitForChild("Defs"):WaitForChild("Skills")) :: any
 local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
 
 local SMALL_CHANGE = 0.5 -- a smaller change is the server correcting a predicted value
@@ -23,6 +24,7 @@ local parry = Abilities.newTimer("ParryReadyAt", Config.ParryWindow + Config.Par
 local dash = Abilities.newTimer("DashReadyAt", Config.DashCooldown)
 local lastRoot: BasePart? = nil
 local discHeld = false
+local skillId: string = Skills.DEFAULT
 
 -- `refunded`: the ability is already usable again although its time moved forward.
 function Abilities.observe(timer: Timer, value: any, now: number, refunded: boolean?)
@@ -50,6 +52,8 @@ function Abilities.update(match: Folder?, slot: number?, root: BasePart?)
 	end
 	if root then
 		local now = os.clock()
+		local skill = Skills.get(root:GetAttribute("Skill"))
+		skillId, dash.length = skill.id, skill.cooldown
 		-- A parry that hits in the step it was pressed: the time jumps to now, with the window already closed.
 		local closed = (root:GetAttribute("ParryUntil") or 0) == 0
 		Abilities.observe(parry, root:GetAttribute(parry.key), now, closed)
@@ -66,6 +70,11 @@ function Abilities.cooldown(kind: Kind): (number, number)
 	end
 	local timer = if kind == "Parry" then parry else dash
 	return math.max(0, timer.endsAt - os.clock()), timer.length
+end
+
+-- What is in the skill slot.
+function Abilities.skill(): string
+	return skillId
 end
 
 function Abilities.hasDisc(): boolean

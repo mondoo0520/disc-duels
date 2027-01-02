@@ -14,6 +14,8 @@ local Model = require(script.Parent:WaitForChild("Shop"):WaitForChild("Model")) 
 local View = require(script:WaitForChild("View")) :: any
 local Windows = require(script.Parent:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
 
+local Gifts = Windows.load(script.Parent, "Gifts")
+
 local POLL = 0.1
 local REQUEST_GAP = 0.5 -- the server takes one request per 0.3 seconds
 local REASONS = {
@@ -81,6 +83,7 @@ function Passes.open()
 	Windows.opening("Passes")
 	opened = true
 	refs.window.setOpen(true)
+	refs.gift.button.Visible = Gifts ~= nil and Gifts.isOffered()
 	draw()
 	refs.loadPrices()
 	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
@@ -103,6 +106,9 @@ function Passes.start()
 	started = true
 	refs = View.build(player:WaitForChild("PlayerGui"), onBuy)
 	refs.window.onClose(Passes.close)
+	refs.gift.onPress(function()
+		Windows.go("Gifts") -- closes this window
+	end)
 	UiKeys.onPressed({ Enum.KeyCode.ButtonB }, Passes.isOpen, Passes.close)
 	Windows.add("Passes", Passes.isOpen, Passes.close)
 	for _, name in Model.ATTRIBUTES do

@@ -257,6 +257,21 @@ function DebugService.start()
 			products.pretend(player, keys)
 			return true
 		end,
+		-- Any number of the growth part: "boost", "rebirth", "Skill" or "Emote" (boxes).
+		SetGrowth = function(userId, field, value)
+			local player = person(userId)
+			local data = service("DataService")
+			if not player or not data or typeof(value) ~= "number" then
+				return false, "need a userId in the server, a field and a number"
+			end
+			return data.update(player, function(profile)
+				if field == "Skill" or field == "Emote" then
+					profile.boxes[field] = value
+				elseif field == "boost" or field == "rebirth" then
+					profile[field] = value
+				end
+			end)
+		end,
 		SetLevel = function(userId, level)
 			local player = person(userId)
 			local data, rules = service("DataService"), service("RewardRules")

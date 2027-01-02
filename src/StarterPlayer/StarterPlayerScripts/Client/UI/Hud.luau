@@ -38,7 +38,7 @@ local SUDDEN_NOTE = "원반이 더 빨라지고 더 많이 튕겨요"
 local RULE_NOTE = string.format("원반으로 맞혀요 · %d점 먼저 따면 승리", Config.WinScore)
 local CLOCK_NOTE = "가운데 숫자가 0이 되면 서든데스"
 local LOST_NOTE = "원반에 맞으면 아웃! 받아치거나 대시로 피해요"
-local VIEW_NOTE = "매치에서는 카메라가 저절로 고정돼요 · Shift는 대시"
+local VIEW_NOTE = "매치에서는 카메라가 저절로 고정돼요 · Shift는 스킬"
 local OUT_NOTE = "아웃! 이번 라운드는 팀원을 지켜봐요"
 
 -- A knockout as the round result tells it.

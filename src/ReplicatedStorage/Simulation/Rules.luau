@@ -5,6 +5,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local Skills = require(ReplicatedStorage.Shared.Defs.Skills)
 
 -- Steps add up with rounding noise. Without this a 0.1 s timer sometimes takes one step more.
 local EPSILON = 1e-4
@@ -55,9 +56,19 @@ function Rules.parriedSpeed(speed: number): number
 	return math.min(speed * Config.ParrySpeedMul, Config.MaxDiscSpeed)
 end
 
--- Returns DashEndsAt and DashReadyAt for a dash pressed now.
-function Rules.startDash(now: number): (number, number)
-	return now + Config.DashTime, now + Config.DashCooldown
+-- Returns DashEndsAt (0: no push) and DashReadyAt for a skill pressed now.
+function Rules.startDash(now: number, skill: Skills.Skill): (number, number)
+	return if skill.speed > 0 then now + skill.time else 0, now + skill.cooldown
+end
+
+-- Speed and bounce limit of a throw after a charge was used.
+function Rules.charged(charge: string, speed: number, bounces: number): (number, number)
+	if charge == "Power" then
+		return math.min(speed * Skills.POWER, Config.MaxDiscSpeed), bounces
+	elseif charge == "Ricochet" then
+		return speed, bounces + Skills.RICOCHET
+	end
+	return speed, bounces
 end
 
 return Rules

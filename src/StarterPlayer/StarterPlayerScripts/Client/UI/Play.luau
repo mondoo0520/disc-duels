@@ -10,6 +10,7 @@ local UI = script.Parent :: Instance
 local Controllers = (UI.Parent :: Instance):WaitForChild("Controllers")
 local Kit = require(UI:WaitForChild("Kit")) :: any
 local Windows = require(UI:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
+local MapPicker = require(UI:WaitForChild("MapPicker")) :: any
 local Arena = require(Controllers:WaitForChild("Arena")) :: any
 local UiKeys = require(Controllers:WaitForChild("UiKeys")) :: any
 local Travel = Windows.load(Controllers, "Travel")
@@ -146,8 +147,8 @@ function Play.build(parent: Instance, onPick: (target: string) -> ())
 	window.dim.Parent = back -- covers the notches too
 	local frame = window.frame
 	Kit.place(frame, {
-		pc = { 0.5, 0.5, 0, 0, 1160, 600 },
-		tablet = { 0.5, 0.5, 0, 0, 860, 450 },
+		pc = { 0.5, 0.5, 0, 0, 1160, 690 },
+		tablet = { 0.5, 0.5, 0, 0, 860, 520 },
 		phone = { 0.5, 0.5, 0, 0, 742, 308 },
 	})
 	-- The gamepad selection stays inside the window.
@@ -158,8 +159,22 @@ function Play.build(parent: Instance, onPick: (target: string) -> ())
 	local header = window.title.Parent :: Frame
 	local padding = Kit.pad(window.body, 24, 0)
 	local cards: { [string]: any } = {}
+	-- The map of the duel first, the ways to play below it.
+	local maps = Kit.group(window.body, "MapRow")
+	local mapTitle = Kit.label(maps, "Title", TEXT.Body, { TextXAlignment = Enum.TextXAlignment.Left })
+	mapTitle.Text = "맵"
+	local picker = MapPicker.build(maps)
+	local ways = Kit.group(window.body, "Ways", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1) })
+	Kit.onLayout(maps, function()
+		local height = Kit.touch(56)
+		maps.Size = UDim2.new(1, 0, 0, height)
+		mapTitle.Size = UDim2.new(0, 50, 1, 0)
+		picker.Position = UDim2.fromOffset(50, 0)
+		picker.Size = UDim2.new(1, -50, 1, 0)
+		ways.Size = UDim2.new(1, 0, 1, -height - GAP)
+	end)
 	for i, row in ROWS do
-		local line = Kit.group(window.body, "Row" .. i, {
+		local line = Kit.group(ways, "Row" .. i, {
 			Position = UDim2.new(0, 0, (i - 1) / #ROWS, if i > 1 then GAP / 2 else 0),
 			Size = UDim2.new(1, 0, 1 / #ROWS, -GAP / 2),
 		})

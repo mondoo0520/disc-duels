@@ -104,6 +104,7 @@ PC, 태블릿, 폰으로 할 수 있어요.
 | 민감한 사회 문제, AI와 대화, 사진·영상 공유, 자동 재생 피드 | 없다 |
 
 - 뽑기, 무기, 채팅 같은 것을 나중에 넣어 답이 달라지면 설문을 다시 내야 한다.
+- 2027-01-02에 뽑기 상자가 들어갔다. 게시된 게임에서는 레벨로 받은 것만 열리고 파는 것은 꺼져 있다(`Growth.SELL_BOXES`). 상자를 코인이나 로벅스로 팔려면 "도박, 뽑기, 확률 상품" 답을 먼저 고쳐 낸다.
 
 ## 3. 사용자만 할 수 있는 것
 
@@ -164,3 +165,19 @@ Claude가 대신하지 못하거나, 그 세션에서 사용자가 직접 말해
 - 시즌 패스 설계: https://create.roblox.com/docs/production/game-design/season-pass-design
 - 게임패스와 무료 체험: https://create.roblox.com/docs/production/monetization/passes
 - 게시한 뒤 서버 다시 시작: https://create.roblox.com/docs/projects/update-games
+
+## 6. 다음 게시: 스킬, 상자, 환생, 선물 (아직 안 함)
+
+1. 아래 개발자 상품을 만든다 (사용자 말이 있어야 한다). 만들기 전에 목록을 조회해 같은 이름이 없는지 본다. id는 `Shared.Defs.Products`에 넣는다. id가 0이면 그 버튼은 나오지 않거나 "준비 중"이다.
+
+| 키 | 무엇 | 가격 (로벅스) |
+|---|---|---|
+| `Boost1` ~ `Boost6` | 경험치 1.5, 2, 2.5, 3, 4, 5배 | 3, 7, 15, 29, 59, 99 |
+| `GiftDoubleCoins` | 선물: 코인 2배 | 149 |
+| `GiftVip` | 선물: VIP | 199 |
+| `GiftLimitedBundle` | 선물: 한정 꾸미기 묶음 | 249 |
+| `GiftCoinsSmall`, `GiftCoinsMedium`, `GiftCoinsLarge` | 선물: 코인 500, 1,500, 4,000 | 49, 129, 299 |
+| `BoxSkill`, `BoxEmote` | 스킬 상자, 춤 상자 하나 | 39, 39 |
+
+2. 상자를 팔려면 콘텐츠 설문의 뽑기 답을 고쳐 내고(사용자 말이 있어야 한다) `Growth.SELL_BOXES`를 켠다. 설문 없이 켜지 않는다.
+3. 게시하고 옛 서버를 다시 시작한다 (4절 5번). 저장 데이터가 버전 3이 되어서 옛 서버는 새 서버에 다녀간 사람의 데이터를 읽지 않는다. 게시한 뒤에는 버전 105로 되돌리지 않는다.

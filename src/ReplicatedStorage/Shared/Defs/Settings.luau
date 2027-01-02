@@ -7,11 +7,21 @@ export type Setting = { key: string, name: string, default: number, options: { O
 
 local Settings = {}
 
--- In the order of the window. Both values are multipliers.
+-- In the order of the window. All values are multipliers.
 Settings.LIST = {
 	{
 		key = "Shake",
 		name = "화면 흔들림",
+		default = 1,
+		options = {
+			{ value = 0, name = "끔" },
+			{ value = 0.5, name = "약하게" },
+			{ value = 1, name = "보통" },
+		},
+	},
+	{
+		key = "Danger",
+		name = "위험 표시",
 		default = 1,
 		options = {
 			{ value = 0, name = "끔" },

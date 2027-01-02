@@ -72,7 +72,25 @@ function Detail.new(parent: Instance, onAct: () -> (), onPasses: () -> ())
 	end
 	Kit.onLayout(frame, arrange)
 
-	local MAKE = { Disc = Kit.newDiscView, Trail = Kit.newTrailPicture, KO = Kit.newKoPicture }
+	-- What a skill does, under its picture.
+	local about = Kit.label(show, "About", TEXT.Body, {
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -10),
+		Size = UDim2.new(1, -28, 0, 56),
+		FontFace = Kit.FONT_SUB,
+		TextWrapped = true,
+		Visible = false,
+		ZIndex = 3,
+	})
+	Kit.fit(about, Kit.textSize(TEXT.Body))
+
+	local MAKE = {
+		Disc = Kit.newDiscView,
+		Trail = Kit.newTrailPicture,
+		KO = Kit.newKoPicture,
+		Skill = Kit.newSkillPicture,
+		Emote = Kit.newDancer,
+	}
 	local pictures: { [string]: any } = {}
 	local shown: any = nil
 
@@ -89,6 +107,8 @@ function Detail.new(parent: Instance, onAct: () -> (), onPasses: () -> ())
 					picture.frame.Visible = kind == item.kind
 				end
 				pictures[item.kind].set(item.look)
+				about.Visible = item.look.text ~= nil
+				about.Text = item.look.text or ""
 				name.Text = item.name
 				rarity.set(item.rarity)
 			end

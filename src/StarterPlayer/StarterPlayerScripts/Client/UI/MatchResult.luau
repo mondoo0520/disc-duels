@@ -1,7 +1,7 @@
 --!strict
 -- Match result: the winner showcase first, then the panel with coins, level, rematch and lobby buttons.
 -- The panel only draws what the server sent (MatchResult) and sends back an action name (MatchRequest).
--- No purchase button here: the double-coins line is plain text.
+-- The double-coins line is plain text. The one purchase button is the next step of the experience chain (contract 26.7).
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
@@ -27,6 +27,7 @@ local POLL = 0.1
 local LINE_DELAY = 0.12
 local DISC_TURN = 0.7 -- radians per second
 local NONE = "–"
+local Growth = require(script.Parent:WaitForChild("Growth")) :: any
 local LINE_IDS = { "RoundWins", "Played", "Win", "Streak", "Double" }
 local LINE_NAMES = {
 	RoundWins = "라운드 승",
@@ -178,7 +179,15 @@ local function buildPanel(gui: Instance)
 	seasonMeter.frame.Position = UDim2.fromScale(0, 1)
 	;(seasonMeter.frame:FindFirstChild("Fill") :: Frame).BackgroundColor3 = Color3.fromRGB(190, 130, 255)
 
-	local buttons = pairRow(panel, "Buttons", 56, 13)
+	-- The next step of the experience chain. Hidden when there is none.
+	local offer = Kit.newButton(panel, "Offer", "", "Buy")
+	offer.button.LayoutOrder = 13
+	offer.button.Visible = false
+	Kit.onLayout(offer.button, function()
+		offer.button.Size = UDim2.new(1, 0, 0, Kit.touch(50))
+	end)
+
+	local buttons = pairRow(panel, "Buttons", 56, 14)
 	local rematch = Kit.newButton(buttons, "Rematch", "재대결", "Main")
 	rematch.button.Size = UDim2.new(0.5, -8, 1, 0)
 	rematch.button.Modal = true -- keeps the mouse free while the panel is up
@@ -202,6 +211,7 @@ local function buildPanel(gui: Instance)
 		gain = gain,
 		meter = meter,
 		season = { row = seasonRow, level = season, gain = seasonGain, meter = seasonMeter },
+		offer = offer,
 		rematch = rematch,
 		lobby = lobby,
 	}
@@ -332,9 +342,10 @@ function MatchResult.drawRewards(panel: any, data: any, levelBefore: number?)
 	local gained = levelsGained(xp, levelBefore)
 	if gained > 0 then
 		levelText ..= string.format(
-			' · <font color="#%s">레벨 업! 코인 +%s</font>',
+			' · <font color="#%s">레벨 업! 코인 +%s, 상자 +%d</font>',
 			COLOR.Coin:ToHex(),
-			Kit.comma(gained * Config.Reward.LevelUp)
+			Kit.comma(gained * Config.Reward.LevelUp),
+			gained
 		)
 	end
 	panel.level.Text = levelText
@@ -515,6 +526,21 @@ local function poll(refs: any, match: Folder, slot: number)
 	end
 end
 
+local offered: any = nil
+
+local function drawOffer(refs: any)
+	offered = Growth.nextStep(Growth.read())
+	refs.panel.offer.button.Visible = offered ~= nil
+	if offered then
+		local product = offered
+		local function write()
+			refs.panel.offer.set(`다음 단계: {product.name} · {Growth.priceText(product)}`)
+		end
+		write()
+		Growth.price(product, write)
+	end
+end
+
 local function update(refs: any, dt: number)
 	local match, slot = Arena.current()
 	if not match or not slot or match:GetAttribute("Phase") ~= "Result" then
@@ -542,6 +568,7 @@ local function update(refs: any, dt: number)
 		end
 		panelOpen = true
 		MatchResult.drawRewards(refs.panel, nil)
+		drawOffer(refs)
 		refs.back.Enabled = true
 		MatchResult.openPanel(refs.panel)
 	end
@@ -565,6 +592,16 @@ function MatchResult.start()
 	local refs = MatchResult.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	refs.panel.rematch.onPress(function()
 		MatchResult.request("Rematch")
+	end)
+	refs.panel.offer.onPress(function()
+		if offered then
+			Growth.prompt(offered.key)
+		end
+	end)
+	Growth.observe(function()
+		if panelOpen then
+			drawOffer(refs)
+		end
 	end)
 	refs.panel.lobby.onPress(function()
 		MatchResult.request("ToLobby")

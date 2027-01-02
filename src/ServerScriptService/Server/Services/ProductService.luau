@@ -33,6 +33,19 @@ local confirming: { [Player]: { [string]: boolean } } = {} -- purchases being ch
 local passListeners: { (player: Player) -> () } = {}
 local purchaseListeners: { (player: Player, key: string) -> () } = {}
 local started = false
+-- Products other than passes and coin packs belong to other services. By the field of the product that marks them:
+-- `gate` says whether a prompt may open, `give` writes the purchase into the profile (no yield) and returns success.
+type Shelf = { gate: (player: Player, product: any) -> (boolean, string?), give: (player: Player, product: any, purchaseId: string) -> boolean }
+local shelves: { [string]: Shelf } = {}
+
+local function shelfOf(product: any): Shelf?
+	for field, shelf in shelves do
+		if product[field] ~= nil then
+			return shelf
+		end
+	end
+	return nil
+end
 
 local function notify(listeners: { any }, ...: any)
 	for _, fn in listeners do
@@ -118,6 +131,18 @@ function ProductService.pretend(player: Player, keys: { string })
 	notify(passListeners, player)
 end
 
+-- A pass that was a gift: the same as an owned one. Call it again after every join.
+function ProductService.grantPass(player: Player, key: string)
+	local product = Products.get(key)
+	if product and product.kind == "Pass" then
+		setOwned(player, key)
+	end
+end
+
+function ProductService.addShelf(field: string, shelf: Shelf)
+	shelves[field] = shelf
+end
+
 -- Called when a player turns out to own a pass, on join or right after buying it.
 function ProductService.onPassesChanged(fn: (player: Player) -> ())
 	table.insert(passListeners, fn)
@@ -170,7 +195,16 @@ function ProductService.prompt(player: Player, key: any): (boolean, string?)
 			end
 		end
 	elseif not isStored(player) then
-		return false, "NotReady" -- never take Robux for coins that could not be saved
+		return false, "NotReady" -- never take Robux for something that could not be saved
+	elseif not product.coins then
+		local shelf = shelfOf(product)
+		if not shelf then
+			return false, "NotForSale"
+		end
+		local ok, reason = shelf.gate(player, product)
+		if not ok then
+			return false, reason
+		end
 	end
 	local ok, err = pcall(function()
 		if product.kind == "Pass" then
@@ -264,7 +298,8 @@ local function processReceipt(info: any): Enum.ProductPurchaseDecision
 	local notYet = Enum.ProductPurchaseDecision.NotProcessedYet
 	local product = Products.byId("Product", info.ProductId)
 	local coins = if product then product.coins else nil
-	if not product or not coins then
+	local shelf = if product then shelfOf(product) else nil
+	if not product or not (coins or shelf) then
 		warn(`[DD] products: receipt for an unknown product {info.ProductId}`)
 		return notYet
 	end
@@ -275,9 +310,13 @@ local function processReceipt(info: any): Enum.ProductPurchaseDecision
 	end
 	local purchaseId = tostring(info.PurchaseId)
 	if not table.find(DataService.get(player).receipts, purchaseId) then
-		-- No yield between the coins and the PurchaseId: every save holds both or neither.
-		local granted = RewardService.grant(player, "Purchase", coins, product.key)
-		if type(granted) ~= "number" or granted <= 0 then
+		-- No yield between the goods and the PurchaseId: every save holds both or neither.
+		if coins then
+			local granted = RewardService.grant(player, "Purchase", coins, product.key)
+			if type(granted) ~= "number" or granted <= 0 then
+				return notYet
+			end
+		elseif not (shelf :: Shelf).give(player, product, purchaseId) then
 			return notYet
 		end
 		DataService.update(player, function(profile: any)

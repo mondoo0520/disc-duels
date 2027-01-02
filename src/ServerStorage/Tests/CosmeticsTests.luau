@@ -51,9 +51,10 @@ local TrailStyles = load(Client.Controllers.DiscView.TrailStyles)
 local KoStyles = load(Client.Controllers.Effects.KoStyles)
 local CosmeticArt = load(Client.UI.Kit.Cards.CosmeticArt)
 
-local KINDS = { "Disc", "Trail", "KO" }
+local KINDS = { "Disc", "Trail", "KO", "Skill", "Emote" }
 local PRICES = { Common = 150, Uncommon = 400, Rare = 900, Epic = 1800, Legendary = 3500 } :: { [string]: number }
 local WHITE = Color3.new(1, 1, 1)
+local LEVELS = "10 disc_paw, 15 disc_bolt, 2 emote_laugh, 2 skill_leap, 3 disc_stripe, 4 emote_point, 5 skill_sprint, 6 trail_spark"
 
 -- Catalog --------------------------------------------------------------------
 
@@ -77,10 +78,13 @@ section("Catalog", function()
 				and (item.level ~= nil) == (item.source == "Level")
 				and (item.pass ~= nil) == (item.source == "Pass")
 				and (item.season ~= nil) == (item.source == "Season")
+				and (item.weight ~= nil) == (item.source == "Box")
+				and (item.rebirth ~= nil) == (item.source == "Rebirth")
 				and (item.rarity == "Default") == (item.source == "Default"))
 			add(item.source)
 			add(kind .. (if item.source == "Pass" then " pass" elseif item.source == "Default" then " default" else ""))
-			if item.source == "Coins" or item.source == "Level" then
+			local isLook = kind ~= "Skill" and kind ~= "Emote"
+			if isLook and (item.source == "Coins" or item.source == "Level") then
 				add(`{kind} {item.rarity}`)
 			end
 			if item.source == "Coins" then
@@ -119,14 +123,18 @@ section("Catalog", function()
 		end
 	end
 	for key, want in {
-		Default = 3,
+		Default = 5,
 		Coins = 20,
-		Level = 4,
+		Level = 8,
+		Box = 12,
+		Rebirth = 3,
+		Skill = 6,
+		Emote = 10,
 		Pass = 4,
 		Season = 11,
-		Disc = 18,
-		Trail = 9,
-		KO = 8,
+		Disc = 19,
+		Trail = 10,
+		KO = 9,
 		["Disc pass"] = 1,
 		["Trail pass"] = 2,
 		["KO pass"] = 1,
@@ -149,7 +157,7 @@ section("Catalog", function()
 	equal("coin items", forCoins, 20)
 	equal("price of all coin items", total, 24850)
 	table.sort(levels)
-	equal("level rewards", table.concat(levels, ", "), "10 disc_paw, 15 disc_bolt, 3 disc_stripe, 6 trail_spark")
+	equal("level rewards", table.concat(levels, ", "), LEVELS)
 	table.sort(passes)
 	equal(
 		"pass items",
@@ -175,12 +183,20 @@ section("Catalog lookup", function()
 end)
 
 section("Coin packs", function()
-	equal("nine products, three of them battle pass rows", #Products.list(), 9)
+	equal("every product", #Products.list(), 23)
 	local keys = {}
 	for _, product in Products.list() do
 		check(product.key .. " is unique", not keys[product.key])
 		keys[product.key] = true
-		check(product.key .. " coins only on developer products", (product.coins ~= nil) == (product.kind == "Product"))
+		local goods = 0
+		for _, field in { "coins", "boost", "box", "gift" } do
+			goods += if (product :: any)[field] ~= nil then 1 else 0
+		end
+		equal(product.key .. " developer products hold exactly one thing", goods, if product.kind == "Product" then 1 else 0)
+		if product.gift then
+			local content = Products.get(product.gift)
+			check(product.key .. " gives something real for the same price", content and not content.gift and content.price == product.price)
+		end
 		check(product.key .. " is ready only with an id", Products.isReady(product.key) == (product.id > 0))
 	end
 	check(

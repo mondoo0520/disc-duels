@@ -14,6 +14,7 @@ local Workspace = game:GetService("Workspace")
 
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local PadInfo = require(script.Parent:WaitForChild("PadSigns"):WaitForChild("PadInfo")) :: any
+local MapPicker = require(script.Parent:WaitForChild("MapPicker")) :: any
 local Dock = require(script:WaitForChild("Dock")) :: any
 local Windows = require(script:WaitForChild("Windows")) :: any
 -- The windows are extras: when one does not load, the rest of the lobby still works.
@@ -24,6 +25,7 @@ local Passes = Windows.load(script.Parent, "Passes")
 local Settings = Windows.load(script.Parent, "Settings")
 local BattlePass = Windows.load(script.Parent, "BattlePass")
 local PassTile = if BattlePass then Windows.load(script.Parent:WaitForChild("BattlePass"), "Tile") else nil
+local GrowthSide = Windows.load(script.Parent:WaitForChild("Growth"), "Side")
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
 local Camera = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Camera")) :: any
@@ -54,6 +56,7 @@ export type View = {
 	startNote: string,
 	ask: boolean,
 	dock: boolean,
+	maps: boolean, -- choosing the map, while a duel pad waits or counts down
 }
 
 local LobbyHud = {}
@@ -139,7 +142,7 @@ local function buildStart(gui: Instance)
 	Kit.place(group, {
 		pc = { 0.5, 0.5, 0, 0, 560, 330 },
 		tablet = { 0.5, 0.5, 0, 0, 420, 250 },
-		phone = { 0.5, 0.5, 0, 0, 340, 206 },
+		phone = { 0.5, 0.5, 0, -34, 340, 206 }, -- clear of the map strip
 	})
 	local function line(name: string, textSize: number, y: number, height: number): TextLabel
 		local label = Kit.label(group, name, textSize, {
@@ -198,6 +201,20 @@ local function buildAsk(gui: ScreenGui)
 	return { frame = strip, fill = fill, wait = wait }
 end
 
+-- The map of the coming duel, above the menu while I stand on a pad.
+local function buildMaps(gui: Instance): Frame
+	local strip = Kit.panel(gui, "MapStrip", { Visible = false, BackgroundTransparency = STRIP_TRANSPARENCY })
+	Kit.make("UIStroke", strip, { Color = COLOR.Line, Thickness = 2 })
+	Kit.pad(strip, 10, 8)
+	MapPicker.build(strip)
+	Kit.onLayout(strip, function(class)
+		strip.AnchorPoint = Vector2.new(0.5, 1)
+		strip.Position = UDim2.new(0.5, 0, 1, -Dock.top(class))
+		strip.Size = UDim2.fromOffset(if class == "phone" then 640 else 760, Kit.touch(52) + 16)
+	end)
+	return strip
+end
+
 -- Mouse only: how to lock the view in the lobby. In the corner, on the level of the menu.
 local function buildLockHint(gui: Instance): TextLabel
 	local label = Kit.label(gui, "LockHint", TEXT.Small, {
@@ -247,6 +264,7 @@ function LobbyHud.build(parent: Instance)
 		ask = buildAsk(below),
 		dock = Dock.build(menu),
 		lockHint = buildLockHint(menu),
+		maps = buildMaps(menu),
 	}
 	local function fit()
 		placeQueue(refs)
@@ -289,6 +307,9 @@ end
 
 function LobbyHud.draw(refs: any, view: View)
 	local queue, ask = view.queue ~= "", view.ask
+	if refs.maps.Visible ~= view.maps then
+		refs.maps.Visible = view.maps
+	end
 	refs.top.Enabled = view.visible
 	refs.below.Enabled = view.visible
 	refs.center.Enabled = view.visible
@@ -298,6 +319,9 @@ function LobbyHud.draw(refs: any, view: View)
 		end
 		refs.menu.Enabled = view.dock
 		refs.dock.refresh()
+		if refs.side then
+			refs.side.refresh()
+		end
 	end
 	if queue and refs.queue.label.Text ~= view.queue then
 		refs.queue.label.Text = view.queue
@@ -352,7 +376,7 @@ end
 -- ---------------------------------------------------------------- state
 
 local started = false
-local view: View = { visible = true, queue = "", start = "", startNote = "", ask = false, dock = true }
+local view: View = { visible = true, queue = "", start = "", startNote = "", ask = false, dock = true, maps = false }
 local currentPad: Instance? = nil
 local steppedAt = 0
 local left = false -- pressed cancel: stay quiet until the character steps off
@@ -400,6 +424,7 @@ local function update(refs: any)
 		view.ask = false
 	end
 	view.dock = view.visible and not Windows.anyOpen()
+	view.maps = (view.queue ~= "" or view.start ~= "") and pad ~= nil and pad:GetAttribute("PadMode") ~= "Practice"
 	local hint = if not Camera.canLobbyLock() then "" elseif Camera.isLobbyLocked() then UNLOCK_TEXT else LOCK_TEXT
 	if refs.lockHint.Text ~= hint then
 		refs.lockHint.Text = hint
@@ -486,6 +511,9 @@ function LobbyHud.start()
 			BattlePass.open()
 			update(refs)
 		end)
+	end
+	if GrowthSide then
+		refs.side = GrowthSide.build(refs.menu)
 	end
 	for name, window in { play = Play, quests = Quests, shop = Shop, passes = Passes, settings = Settings } do
 		refs.dock[name].onPress(function()

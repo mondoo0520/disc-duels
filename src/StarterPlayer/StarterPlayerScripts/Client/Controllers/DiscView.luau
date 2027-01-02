@@ -462,6 +462,28 @@ local function isThreat(match: Folder, myRoot: BasePart?, disc: BasePart): boole
 	return Threat.passes(disc.Position, dir, myRoot.Position, reach, THREAT_RADIUS)
 end
 
+local dangerLevel = 0
+local dangerDir = Vector3.zero
+
+-- The most dangerous hostile disc of this frame: 0 to 1, and the way from me to it. For the screen edges (UI.Danger).
+function DiscView.danger(): (number, Vector3)
+	return dangerLevel, dangerDir
+end
+
+local function noteDanger(match: Folder, myRoot: BasePart?, disc: BasePart, threat: boolean)
+	if not myRoot or match:GetAttribute("Phase") ~= "Round" or myRoot:GetAttribute("KO") == true then
+		return
+	end
+	local offset = disc.Position - myRoot.Position
+	local raw = disc:GetAttribute("Dir")
+	local closing = typeof(raw) == "Vector3" and raw:Dot(offset) < 0
+	local level = Threat.danger(offset.Magnitude, numberAttribute(disc, "Speed"), closing, threat)
+	if level > dangerLevel then
+		dangerLevel = level
+		dangerDir = if offset.Magnitude > 0.1 then offset.Unit else Vector3.zero
+	end
+end
+
 local function updateView(
 	match: Folder,
 	mySlot: number,
@@ -482,6 +504,9 @@ local function updateView(
 	local showcase = not flying and Effects.showcaseSlot(match, mySlot) == ownerSlot
 	local friendly = slot ~= 0 and MatchState.teamOf(match, slot) == MatchState.teamOf(match, mySlot)
 	local threat = state == "Flying" and not friendly and isThreat(match, myRoot, disc)
+	if state == "Flying" and not friendly then
+		noteDanger(match, myRoot, disc, threat)
+	end
 
 	local target: CFrame?
 	if flying then
@@ -601,6 +626,7 @@ local function updateOutline(myRoot: BasePart?, threatened: boolean)
 end
 
 local function update(dt: number)
+	dangerLevel = 0
 	local match, mySlot = Arena.current()
 	if match ~= currentMatch then
 		clear()

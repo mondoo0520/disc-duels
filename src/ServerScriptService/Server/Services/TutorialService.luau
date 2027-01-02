@@ -3,7 +3,7 @@
 -- Starts by itself on the first visit, and again from the settings window. Leaving the match is the skip: the
 -- player keeps everything and is not asked again (profile.onboarding.tutorial).
 -- It opens with a window that explains the controls. Nothing happens until the player presses start.
--- Player attributes: TutorialDone (nil until the data is known), TutorialStep. Match attribute: Tutorial.
+-- Player attributes: TutorialDone (nil until the data is known), TutorialStep, TutorialCount (parries of this step). Match attribute: Tutorial.
 -- Studio: the attribute NoTutorial on ServerStorage keeps it from starting by itself.
 
 local Players = game:GetService("Players")
@@ -26,13 +26,14 @@ local CONNECT_LIMIT = 180 -- an ad may run before the player is there
 local REQUEST_INTERVAL = 1
 local ENOUGH_THROWS = 5 -- nobody stays stuck: after this many misses the next step comes anyway
 local ENOUGH_HITS = 6
+local ENOUGH_PARRIES = 2 -- Defs.Tutorial says the same to the player (`need`)
 local PLAYER_SLOT = 1
 local FUNNEL = "Tutorial"
 
 -- What happened since the step began.
 export type Seen = {
 	hit: boolean,
-	parried: boolean,
+	parries: number,
 	throws: number,
 	bounces: number, -- of discs thrown in this step
 	dashes: number,
@@ -47,7 +48,7 @@ type Run = {
 	live: boolean, -- the match got past its loading
 	step: number,
 	hit: boolean,
-	parried: boolean,
+	parries: number,
 	throwsAt: number,
 	bouncesAt: number,
 	dashesAt: number,
@@ -73,7 +74,7 @@ function TutorialService.isStepDone(id: string, seen: Seen): boolean
 	elseif id == "Bounce" then
 		return seen.throws > 0 and seen.bounces > 0
 	elseif id == "Parry" then
-		return seen.parried or seen.knockouts >= ENOUGH_HITS
+		return seen.parries >= ENOUGH_PARRIES or seen.knockouts >= ENOUGH_HITS
 	elseif id == "Dash" then
 		return seen.dashes > 0
 	end
@@ -95,7 +96,8 @@ local function enter(run: Run, step: number, folder: Instance)
 	local disc = MatchState.getDisc(folder :: Folder, PLAYER_SLOT)
 	local root = run.character:FindFirstChild("HumanoidRootPart")
 	run.step = step
-	run.hit, run.parried = false, false
+	run.hit, run.parries = false, 0
+	player:SetAttribute("TutorialCount", 0)
 	run.throwsAt, run.bouncesAt = count(disc, "ThrowSeq"), count(disc, "BounceSeq")
 	run.dashesAt, run.knockoutsAt = count(root, "DashSeq"), count(root, "KOSeq")
 	player:SetAttribute("TutorialStep", step)
@@ -119,7 +121,7 @@ local function look(run: Run, folder: Instance): Seen
 	end
 	return {
 		hit = run.hit,
-		parried = run.parried,
+		parries = run.parries,
 		throws = throws,
 		bounces = count(disc, "BounceSeq") - run.bouncesAt,
 		dashes = count(root, "DashSeq") - run.dashesAt,
@@ -184,7 +186,7 @@ function TutorialService.begin(player: Player, again: boolean): (boolean, string
 		live = false,
 		step = Defs.INTRO,
 		hit = false,
-		parried = false,
+		parries = 0,
 		throwsAt = 0,
 		bouncesAt = 0,
 		dashesAt = 0,
@@ -263,7 +265,8 @@ function TutorialService.start()
 		if not run then
 			return
 		elseif event.kind == "Parry" then
-			run.parried = true
+			run.parries += 1
+			event.player:SetAttribute("TutorialCount", run.parries)
 		else
 			run.hit = true
 		end

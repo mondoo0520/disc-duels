@@ -94,6 +94,12 @@ local LongValueStub = {
 
 local Config = run(Shared.Config.Source, "Config", {})
 local Cosmetics = run(Shared.Defs.Cosmetics.Source, "Cosmetics", {})
+local Growth = run(Shared.Defs.Growth.Source, "Growth", {
+	script = { Parent = { Cosmetics = "Cosmetics" } },
+	require = function(): any
+		return Cosmetics
+	end,
+})
 local SettingsDefs = run(Shared.Defs.Settings.Source, "Settings", {})
 local Profile = run(Services.Profile.Source, "Profile", {})
 local ShopRules = run(Services.ShopRules.Source, "ShopRules", {})
@@ -386,7 +392,7 @@ local function newWorld(options: any): any
 		id += 1
 		return `id = {if options.ids then id else 0},`
 	end)
-	assert(replaced == 9, "nine products expected")
+	assert(replaced == 23, "23 products expected")
 	local modules: { [string]: any } = {
 		Config = Config,
 		Cosmetics = Cosmetics,
@@ -396,6 +402,7 @@ local function newWorld(options: any): any
 		Profile = Profile,
 		ShopRules = ShopRules,
 		Seasons = Seasons,
+		Growth = Growth,
 		DataService = Data,
 		MatchHooks = {},
 		MatchRules = {},
@@ -645,7 +652,7 @@ section("Everything owned", function()
 	local owned, want = {}, {}
 	for _, kind in ShopRules.KINDS do
 		for _, entry in Cosmetics.list(kind) do
-			if entry.source == "Coins" or entry.source == "Season" then
+			if entry.source == "Coins" or entry.source == "Season" or entry.source == "Box" then
 				owned[entry.id] = true
 			end
 			if entry.source ~= "Default" then
@@ -653,9 +660,9 @@ section("Everything owned", function()
 			end
 		end
 	end
-	local p = world.join(1, { xp = 23200, owned = owned })
+	local p = world.join(1, { xp = 23200, owned = owned, rebirth = 5 })
 	equal("all ids, defaults left out", p.long.Owned, table.concat(want, ","))
-	equal("39 ids", #want, 39)
+	equal("58 ids", #want, 58)
 	check("every one can be worn", world.ask(p, "Equip", "KO", "ko_limited").ok and world.ask(p, "Equip", "Trail", "trail_vip").ok)
 	world.finish("everything owned")
 
@@ -750,7 +757,7 @@ end)
 section("Wearing", function()
 	local world = newWorld({ start = SHOP })
 	local p = world.join(1, { coins = 1000, xp = 250 })
-	equal("level 3 reward is owned", p.long.Owned, "disc_stripe")
+	equal("level 3 reward is owned", p.long.Owned, "disc_stripe,skill_leap,emote_laugh")
 	local answer = world.ask(p, "Equip", "Disc", "disc_button")
 	check("not owned", answer.reason == "NotOwned" and p:GetAttribute("EquipDisc") == "disc_default")
 	equal("unknown id", world.ask(p, "Equip", "Disc", "nope").reason, "Unknown")
@@ -780,7 +787,7 @@ section("Wearing", function()
 	world.data.update(q, function(data)
 		data.xp = 250
 	end)
-	equal("a level gained in play unlocks its reward", q.long.Owned, "disc_stripe")
+	equal("a level gained in play unlocks its reward", q.long.Owned, "disc_stripe,skill_leap,emote_laugh")
 	world.finish("wearing")
 end)
 
@@ -821,7 +828,7 @@ section("Products without ids", function()
 			and p:GetAttribute("PassVip") == false
 			and p:GetAttribute("PassLimitedBundle") == false
 	)
-	check("start line", table.find(world.prints, "[DD] products: 0 of 9 have an id"))
+	check("start line", table.find(world.prints, "[DD] products: 0 of 23 have an id"))
 	local receipt = world.receipt("r0", 0, 1)
 	check("receipt with product id 0", receipt.decision == NOT_YET and world.data.get(p).coins == 10)
 	world.finish("products without ids")

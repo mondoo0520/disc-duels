@@ -13,6 +13,7 @@ local Defs = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Defs
 local Controllers = script.Parent.Parent:WaitForChild("Controllers")
 local Arena = require(Controllers:WaitForChild("Arena")) :: any
 local Audio = require(Controllers:WaitForChild("Audio")) :: any
+local DiscView = require(Controllers:WaitForChild("DiscView")) :: any
 local Travel = require(Controllers:WaitForChild("Travel")) :: any
 local UiKeys = require(Controllers:WaitForChild("UiKeys")) :: any
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
@@ -29,6 +30,7 @@ local PRAISE_TIME = 0.9 -- the finished step stays this long before the next one
 local PRAISE = "좋아요!"
 local GOODBYE = "다 배웠어요! 로비로 돌아가요"
 local PRAISE_PITCH = 1.3
+local CUE_AT = 0.85 -- danger level: the disc is on its way to me and close
 local CARD_NAME = "Tutorial" -- in the list of lobby windows
 
 local Tutorial = {}
@@ -38,9 +40,9 @@ local Tutorial = {}
 local function buildGuide(gui: Instance)
 	local panel = Kit.panel(gui, "Guide", { BackgroundTransparency = 0.12 })
 	Kit.place(panel, {
-		pc = { 0.5, 0, 0, 16, 720, 108 },
-		tablet = { 0.5, 0, 0, 12, 560, 84 },
-		phone = { 0.5, 0, 0, 4, 420, 68 },
+		pc = { 0.5, 0, 0, 16, 800, 150 },
+		tablet = { 0.5, 0, 0, 12, 600, 114 },
+		phone = { 0.5, 0, 0, 4, 440, 88 },
 	})
 	local key = Kit.make("Frame", panel, {
 		Name = "Key",
@@ -75,6 +77,23 @@ local function buildGuide(gui: Instance)
 		TextXAlignment = Enum.TextXAlignment.Left,
 	})
 	Kit.fit(small, Kit.textSize(TEXT.Small))
+	local detail = Kit.label(texts, "Detail", TEXT.Small, {
+		LayoutOrder = 3,
+		Size = UDim2.new(1, 0, 0, 28),
+		TextColor3 = COLOR.Sudden,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	Kit.fit(detail, Kit.textSize(TEXT.Small))
+
+	-- The moment to press, large and close to the character.
+	local cue = Kit.label(gui, "Cue", 64, { Visible = false, TextColor3 = COLOR.Sudden })
+	Kit.place(cue, {
+		pc = { 0.5, 0.34, 0, 0, 900, 90 },
+		tablet = { 0.5, 0.34, 0, 0, 640, 70 },
+		phone = { 0.5, 0.36, 0, 0, 420, 52 },
+	})
+	Kit.edge(cue)
+	Kit.fit(cue, 64)
 
 	-- One bar per step along the lower edge.
 	local row = Kit.group(panel, "Steps", {
@@ -101,7 +120,7 @@ local function buildGuide(gui: Instance)
 			icon.Size = UDim2.fromOffset(if phone then 40 else 38, if phone then 40 else 38)
 		end
 	end)
-	return { frame = panel, key = key, icons = icons, keyLabel = keyLabel, main = main, small = small, bars = bars }
+	return { frame = panel, key = key, icons = icons, keyLabel = keyLabel, main = main, small = small, detail = detail, cue = cue, bars = bars }
 end
 
 local function buildCard(gui: Instance, back: Instance)
@@ -122,7 +141,7 @@ local function buildCard(gui: Instance, back: Instance)
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextWrapped = true,
 	})
-	label.Text = "봇이랑 한 판 해 보세요. 5점을 먼저 따면 이겨요.\n이기면 코인을 받고, 코인으로 원반을 꾸며요."
+	label.Text = "봇이랑 한 판 해 보세요. 5점을 먼저 따면 이겨요.\n레벨이 오르면 상자에서 새 스킬과 승리 춤이 나와요."
 	local buttons = Kit.group(body, "Buttons", { AnchorPoint = Vector2.new(0, 1) })
 	Kit.list(buttons, "X", 14)
 	local go = Kit.newButton(buttons, "Go", "봇 결투 하러 가기", "Main")
@@ -277,7 +296,7 @@ end
 -- ---------------------------------------------------------------- drawing
 
 -- `step` is what the guide teaches, `reached` how many steps are behind the player.
-function Tutorial.draw(refs: any, step: number, reached: number, note: string, input: Enum.PreferredInput)
+function Tutorial.draw(refs: any, step: number, reached: number, note: string, input: Enum.PreferredInput, count: number?, near: boolean?)
 	local guide = refs.guide
 	local def = STEPS[math.min(step, #STEPS)]
 	local touch = input == Enum.PreferredInput.Touch
@@ -290,13 +309,29 @@ function Tutorial.draw(refs: any, step: number, reached: number, note: string, i
 	if step > #STEPS then
 		guide.main.Text = GOODBYE
 		guide.small.Text = ""
+		guide.detail.Text = ""
 	elseif reached >= step then
 		guide.main.Text = PRAISE
 		guide.small.Text = ""
+		guide.detail.Text = def.detail
 	else
 		local pad = input == Enum.PreferredInput.Gamepad
 		guide.main.Text = (touch and def.touch) or (pad and def.pad) or def.text
-		guide.small.Text = if note ~= "" then note else string.format("%s · %d/%d", def.name, step, #STEPS)
+		local so = string.format("%d/%d %s", step, #STEPS, def.name)
+		if def.need then
+			so ..= string.format(" · %d번 중 %d번 성공", def.need, math.min(count or 0, def.need))
+		end
+		guide.small.Text = if note ~= "" then note else so
+		guide.detail.Text = def.detail
+	end
+	local cue = step <= #STEPS and reached < step and near == true and def.cue or nil
+	if guide.cue.Visible ~= (cue ~= nil) then
+		guide.cue.Visible = cue ~= nil
+		if cue then
+			local key = Kit.keyOf(def.kind, input)
+			guide.cue.Text = if key ~= "" then `{cue} ({key})` else cue
+			Kit.popIn(guide.cue)
+		end
 	end
 	guide.main.TextColor3 = if reached >= step then COLOR.Win else COLOR.Text
 	guide.small.TextColor3 = if note ~= "" then COLOR.Sudden else COLOR.Sub
@@ -397,7 +432,9 @@ local function update()
 	local input = UserInputService.PreferredInput
 	local def = STEPS[shown]
 	local note = if def and def.botThrows then PracticeFeedback.text(Arena.localRoot(), def.id == "Dash") else ""
-	Tutorial.draw(refs, shown, counted - 1, note, input)
+	local parries = player:GetAttribute("TutorialCount")
+	local near = def ~= nil and def.cue ~= nil and DiscView.danger() >= CUE_AT
+	Tutorial.draw(refs, shown, counted - 1, note, input, if type(parries) == "number" then parries else 0, near)
 	refs.skip.set(skipText(input))
 	refs.skip.button.Visible = step <= #STEPS
 end

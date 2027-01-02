@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Defs = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Defs")
 local Cosmetics = (require :: any)(Defs:WaitForChild("Cosmetics"))
 local Products = (require :: any)(Defs:WaitForChild("Products"))
+local Growth = (require :: any)(Defs:WaitForChild("Growth"))
 local LongValue = (require :: any)(Defs.Parent:WaitForChild("LongValue"))
 local Kit = require(script.Parent.Parent:WaitForChild("Kit")) :: any
 
@@ -21,19 +22,19 @@ export type View = {
 export type Action = {
 	text: string,
 	style: string,
-	act: string?, -- "Buy", "Equip", "Products" (opens the bundle window) or "BattlePass"
+	act: string?, -- "Buy", "Equip", "Products" (opens the bundle window), "BattlePass" or "Boxes"
 	coin: boolean, -- coin icon in front of the text
 	note: string, -- line above the button
 	short: boolean, -- not enough coins
 }
 
 local PASS_NOTE = { Vip = "VIP 전용", LimitedBundle = "한정 묶음" }
-local SOURCE_ORDER = { Default = 0, Coins = 1, Level = 2, Season = 3, Pass = 4 }
+local SOURCE_ORDER = { Default = 0, Coins = 1, Level = 2, Box = 3, Season = 4, Pass = 5, Rebirth = 6 }
 
 local Model = {}
 
-Model.KINDS = { "Disc", "Trail", "KO" }
-Model.TABS = { "원반 스킨", "궤적", "KO 이펙트" }
+Model.KINDS = { "Disc", "Trail", "KO", "Skill", "Emote" }
+Model.TABS = { "원반", "궤적", "KO", "스킬", "승리 춤" }
 -- The list of owned ids is not here: it is the StringValue Owned under the player (LongValue).
 Model.ATTRIBUTES = {
 	"Coins",
@@ -41,6 +42,8 @@ Model.ATTRIBUTES = {
 	"EquipDisc",
 	"EquipTrail",
 	"EquipKO",
+	"EquipSkill",
+	"EquipEmote",
 	"PassDoubleCoins",
 	"PassVip",
 	"PassLimitedBundle",
@@ -103,6 +106,10 @@ function Model.card(item: any, view: View): (string, any)
 		return "Note", `레벨 {item.level} 보상`
 	elseif item.source == "Season" then
 		return "Note", "배틀 패스"
+	elseif item.source == "Box" then
+		return "Note", "상자에서 나옴"
+	elseif item.source == "Rebirth" then
+		return "Note", `환생 {item.rebirth}번 보상`
 	elseif item.source == "Pass" then
 		return "Note", (PASS_NOTE :: any)[item.pass] or "번들 전용"
 	end
@@ -127,6 +134,14 @@ function Model.action(item: any, view: View, locked: boolean): Action
 		result.note = `시즌 {item.season} 배틀 패스 보상`
 		result.act = "BattlePass"
 		result.style = "Second"
+	elseif item.source == "Box" then
+		result.text = "상자 보기"
+		result.note = `{Growth.BOX_NAMES[item.kind]}에서 {item.weight}% 확률로 나와요`
+		result.act = "Boxes"
+		result.style = "Second"
+	elseif item.source == "Rebirth" then
+		result.text = `환생 {item.rebirth}번에 열림`
+		result.note = "환생하면 받아요"
 	elseif item.source == "Pass" then
 		local product = Products.get(item.pass)
 		result.text = "번들 보기"
@@ -203,7 +218,7 @@ end
 function Model.products(kind: string): { any }
 	local out = {}
 	for _, product in Products.list(kind) do
-		if not product.season then
+		if not (product.season or product.boost or product.gift or product.box) then
 			table.insert(out, product)
 		end
 	end

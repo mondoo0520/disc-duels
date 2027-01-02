@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local DataService = require(script.Parent.DataService)
+local Growth = require(ReplicatedStorage.Shared.Defs.Growth)
 local MatchHooks = require(script.Parent.MatchHooks)
 local MatchRules = require(script.Parent.MatchRules)
 local MatchService = require(script.Parent.MatchService)
@@ -15,7 +16,7 @@ local Profile = require(script.Parent.Profile)
 local RewardRules = require(script.Parent.RewardRules)
 local SeasonRules = require(script.Parent.SeasonRules)
 
-export type Reason = "Match" | "Quest" | "LevelUp" | "Season" | "Purchase" | "Debug"
+export type Reason = "Match" | "Quest" | "LevelUp" | "Season" | "Growth" | "Purchase" | "Debug"
 export type Multiplier = (player: Player, reason: string) -> number
 
 local KEEP_SETTLED = 50 -- matches remembered against paying twice
@@ -177,6 +178,7 @@ local function settle(result: MatchHooks.Result, participant: MatchHooks.ResultP
 		xp = profile.xp,
 		botDay = profile.botDay,
 		today = RewardRules.dayOf(os.time()),
+		xpFactor = Growth.boostFactor(profile.boost),
 	})
 	if not outcome then
 		return nil

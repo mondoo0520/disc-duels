@@ -189,6 +189,13 @@ function Discs.tryThrow(match: Folder, slot: number, root: BasePart, dir: Vector
 	end
 	local isTrainer = MatchState.isPractice(match) and MatchState.isBot(MatchState.idOf(match, slot))
 	local speed, maxBounces = Rules.throwStats(MatchState.isSudden(match), isTrainer)
+	local charge = root:GetAttribute("Charge") or ""
+	if charge ~= "" then
+		root:SetAttribute("Charge", "")
+		if Rules.isParryOpen(time(), root:GetAttribute("ChargeUntil") or 0) then
+			speed, maxBounces = Rules.charged(charge, speed, maxBounces)
+		end
+	end
 	moveDisc(disc, launchFrom(params, root, dir))
 	disc:SetAttribute("State", "Flying")
 	disc:SetAttribute("AttackSlot", slot)
@@ -212,6 +219,29 @@ function Discs.tryParry(match: Folder, root: BasePart): boolean
 	return true
 end
 
+local function startReturn(disc: BasePart)
+	disc:SetAttribute("State", "Returning")
+	disc:SetAttribute("Speed", Config.ReturnSpeed)
+	disc:SetAttribute("StrikeAt", 0)
+end
+
+-- The recall skill: Movement has checked and paid for it, here the disc turns back.
+local function stepRecall(match: Folder?, slot: number?, root: BasePart)
+	if root:GetAttribute("RecallAsked") ~= true then
+		return
+	end
+	root:SetAttribute("RecallAsked", false)
+	local disc = if match and slot then MatchState.getDisc(match, slot) else nil
+	if
+		disc
+		and disc:GetAttribute("State") == "Flying"
+		and disc:GetAttribute("AttackSlot") == slot
+		and RunService:GetPredictionStatus(disc) ~= Enum.PredictionStatus.None
+	then
+		startReturn(disc)
+	end
+end
+
 -- One step of throw wind-up and parry window, shared by players and bots.
 function Discs.stepActions(
 	match: Folder?,
@@ -221,6 +251,7 @@ function Discs.stepActions(
 	wantThrow: boolean,
 	wantParry: boolean
 )
+	stepRecall(match, slot, root)
 	local now = time()
 	local throwAt = root:GetAttribute("ThrowAt") or 0
 	local parryUntil = root:GetAttribute("ParryUntil") or 0
@@ -272,7 +303,7 @@ function Discs.applyForced(
 		Discs.tryParry(match, root)
 	end
 	if intent.forceDash then
-		Movement.tryDash(match, humanoid, root, intent.forceDashDir)
+		Movement.tryDash(match, slot, humanoid, root, intent.forceDashDir)
 	end
 	if intent.forceKO and MatchState.canAct(match, root) then
 		knockOut(root, 0, 0, false)
@@ -321,12 +352,6 @@ local function parryDisc(match: Folder, disc: BasePart, params: RaycastParams, s
 	bump(disc, "ParrySeq", 1)
 	root:SetAttribute("ParryUntil", 0)
 	root:SetAttribute("ParryReadyAt", time())
-end
-
-local function startReturn(disc: BasePart)
-	disc:SetAttribute("State", "Returning")
-	disc:SetAttribute("Speed", Config.ReturnSpeed)
-	disc:SetAttribute("StrikeAt", 0)
 end
 
 local function landHit(disc: BasePart, root: BasePart)

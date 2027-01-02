@@ -22,7 +22,7 @@ export type Profile = {
 	streak: number,
 	bestStreak: number,
 	owned: { [string]: boolean }, -- bought with coins
-	equip: { Disc: string, Trail: string, KO: string },
+	equip: { Disc: string, Trail: string, KO: string, Skill: string, Emote: string },
 	quests: Quests,
 	botDay: { day: number, matches: number },
 	receipts: { string }, -- oldest first
@@ -30,16 +30,26 @@ export type Profile = {
 	settings: { [string]: any }, -- booleans, numbers and strings only
 	onboarding: { [string]: boolean }, -- first-session steps already reported
 	seasons: { [string]: SeasonState }, -- battle pass progress by season id
+	boost: number, -- reached step of the experience chain
+	rebirth: number,
+	bestLevel: number, -- before rebirths: level rewards stay open
+	boxLevel: number, -- boxes were handed out up to this level
+	boxes: { Skill: number, Emote: number }, -- not opened yet
+	gifts: Gifts,
 	firstSeen: number,
 	lastSeen: number,
 }
+
+-- Gifts: passes somebody gave me, and bought gifts that have not reached anybody yet.
+export type GiftEntry = { id: string, key: string } -- PurchaseId and product key
+export type Gifts = { passes: { [string]: boolean }, locker: { GiftEntry } }
 
 export type Exists = (kind: string, id: string) -> boolean
 export type Migration = (data: any) -> ()
 
 local Profile = {}
 
-Profile.VERSION = 2
+Profile.VERSION = 3
 Profile.MAX_RECEIPTS = 50
 
 local MAX_NUMBER = 1e12
@@ -50,6 +60,12 @@ local MAX_ENTRIES = 200 -- per free-form table
 local MIGRATIONS: { [number]: Migration } = {
 	[1] = function(data) -- battle pass
 		data.seasons = {}
+	end,
+	[2] = function(data) -- skills, dances, boxes, rebirths, experience chain, gifts
+		data.boost, data.rebirth, data.bestLevel = 0, 0, 0
+		data.boxLevel = 1 -- old players get the boxes of all their levels on the first visit
+		data.boxes = { Skill = 0, Emote = 0 }
+		data.gifts = { passes = {}, locker = {} }
 	end,
 }
 
@@ -64,7 +80,7 @@ function Profile.default(): Profile
 		streak = 0,
 		bestStreak = 0,
 		owned = {},
-		equip = { Disc = "disc_default", Trail = "trail_default", KO = "ko_default" },
+		equip = { Disc = "disc_default", Trail = "trail_default", KO = "ko_default", Skill = "skill_dash", Emote = "emote_default" },
 		quests = { starter = {}, daily = { day = 0, list = {} } },
 		botDay = { day = 0, matches = 0 },
 		receipts = {},
@@ -72,6 +88,12 @@ function Profile.default(): Profile
 		settings = {},
 		onboarding = {},
 		seasons = {},
+		boost = 0,
+		rebirth = 0,
+		bestLevel = 0,
+		boxLevel = 1,
+		boxes = { Skill = 0, Emote = 0 },
+		gifts = { passes = {}, locker = {} },
 		firstSeen = 0,
 		lastSeen = 0,
 	}
@@ -101,15 +123,17 @@ function Profile.freeze<T>(value: T): T
 	return value
 end
 
--- Back to a new player, but receipts stay so that no purchase is granted twice.
+-- Back to a new player, but receipts stay so that no purchase is granted twice, and so does what Robux paid for.
 -- For DataService.update(player, Profile.reset).
 function Profile.reset(profile: Profile)
 	local receipts, firstSeen = profile.receipts, profile.firstSeen
+	local boost, gifts = profile.boost, profile.gifts
 	table.clear(profile :: any)
 	for key, value in Profile.default() :: any do
 		(profile :: any)[key] = value
 	end
 	profile.receipts = receipts
+	profile.boost, profile.gifts = boost, gifts
 	profile.firstSeen = firstSeen
 end
 
@@ -157,13 +181,13 @@ end
 -- catalog for one release must not be lost); an unknown equipped id falls back to the default.
 function Profile.repair(data: any, exists: Exists): Profile
 	local out = Profile.default()
-	for _, key in { "coins", "xp", "wins", "losses", "matches", "streak", "bestStreak", "firstSeen", "lastSeen" } do
+	for _, key in { "coins", "xp", "wins", "losses", "matches", "streak", "bestStreak", "firstSeen", "lastSeen", "boost", "rebirth", "bestLevel" } do
 		(out :: any)[key] = count(data[key])
 	end
 	out.bestStreak = math.max(out.bestStreak, out.streak)
 	out.owned = pick(data.owned, isTrue)
 	local equip = tableOf(data.equip)
-	for _, kind in { "Disc", "Trail", "KO" } do
+	for kind in pairs(Profile.default().equip :: any) do
 		if isId(equip[kind]) and exists(kind, equip[kind]) then
 			(out.equip :: any)[kind] = equip[kind]
 		end
@@ -202,6 +226,16 @@ function Profile.repair(data: any, exists: Exists): Profile
 	for key, value in tableOf(data.stats) do
 		if isId(key) then
 			out.stats[key] = count(value)
+		end
+	end
+	out.boxLevel = math.max(1, count(data.boxLevel))
+	local boxes = tableOf(data.boxes)
+	out.boxes = { Skill = count(boxes.Skill), Emote = count(boxes.Emote) }
+	local gifts = tableOf(data.gifts)
+	out.gifts.passes = pick(gifts.passes, isTrue)
+	for _, entry in ipairs(tableOf(gifts.locker)) do
+		if type(entry) == "table" and isId(entry.id) and isId(entry.key) then
+			table.insert(out.gifts.locker, { id = entry.id, key = entry.key }) -- paid for: never cut short
 		end
 	end
 	out.settings = pick(data.settings, isSetting)

@@ -18,4 +18,19 @@ function Threat.passes(from: Vector3, dir: Vector3, target: Vector3, reach: numb
 	return distance <= radius
 end
 
+-- How dangerous one hostile disc is right now, 0 to 1. 0.45 is "it flies around here", 1 is "parry now".
+-- `closing`: it comes nearer. `onCourse`: it will hit when nobody moves.
+function Threat.danger(distance: number, speed: number, closing: boolean, onCourse: boolean): number
+	local level = 0
+	if closing or distance < Config.DangerClose then
+		level = 0.45 * (1 - math.clamp((distance - Config.DangerClose) / (Config.DangerNear - Config.DangerClose), 0, 1))
+	end
+	if onCourse then
+		local seconds = distance / math.max(speed, 1)
+		local late = math.clamp((seconds - Config.ParryWindow) / (Config.DangerLook - Config.ParryWindow), 0, 1)
+		level = math.max(level, 1 - 0.7 * late)
+	end
+	return level
+end
+
 return Threat

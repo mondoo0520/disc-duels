@@ -11,7 +11,7 @@ local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
 local LABEL_WIDTH = 220
 local KINDS = { "Disc", "Parry", "Dash" }
-local NAMES = { Disc = "던지기", Parry = "받아치기", Dash = "대시" }
+local NAMES = { Disc = "던지기", Parry = "받아치기", Dash = "스킬" }
 
 local View = {}
 

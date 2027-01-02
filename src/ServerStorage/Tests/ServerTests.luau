@@ -523,6 +523,11 @@ local function newWorld(): World
 		PadLogic = PadLogic,
 		MatchRules = MatchRules,
 		MatchBuilder = MatchBuilder,
+		MapService = {
+			choose = function(): string?
+				return world.map
+			end,
+		},
 	}
 	stubs.BotBrain = load("BotBrain", stubs)
 	stubs.EquipService = load("EquipService", stubs, globals())

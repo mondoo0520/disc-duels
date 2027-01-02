@@ -16,6 +16,7 @@ local Audio = require(Controllers:WaitForChild("Audio")) :: any
 local Camera = require(Controllers:WaitForChild("Camera")) :: any
 local UiKeys = require(Controllers:WaitForChild("UiKeys")) :: any
 local Kit = require(script.Parent:WaitForChild("Kit")) :: any
+local Danger = require(script.Parent:WaitForChild("Danger")) :: any
 local Windows = require(script.Parent:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
 local Tutorial = Windows.load(script.Parent, "Tutorial")
 local View = require(script:WaitForChild("View")) :: any
@@ -34,13 +35,16 @@ local MAIN = { -- the key to learn, named first
 local TOUCH = {
 	Disc = "버튼을 누르면 조준, 떼면 던지기",
 	Parry = "받아치기 버튼",
-	Dash = "대시 버튼",
+	Dash = "스킬 버튼",
 }
 local NOT_SAVED = "저장이 연결되지 않아 이번 접속에만 적용돼요"
 
 local APPLY: { [string]: (value: number) -> () } = {
 	Shake = function(value)
 		Camera.shakeScale = value
+	end,
+	Danger = function(value)
+		Danger.scale = value
 	end,
 	Sound = function(value)
 		Audio.volumeScale = value

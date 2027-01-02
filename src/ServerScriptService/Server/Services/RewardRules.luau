@@ -15,6 +15,7 @@ export type State = {
 	xp: number, -- total
 	botDay: { day: number, matches: number },
 	today: number, -- UTC day number
+	xpFactor: number?, -- from the experience chain
 }
 
 export type Outcome = {
@@ -121,6 +122,7 @@ function RewardRules.match(
 	if result.isBotMatch then
 		xpGain = math.floor(xpGain * R.BotFactor)
 	end
+	xpGain = math.floor(xpGain * (state.xpFactor or 1) + 1e-6)
 	local S = Config.Season
 	local seasonGain = math.floor((S.XpPlayed + (if won then S.XpWin else 0) + rounds * S.XpRoundWin) * factor)
 	local before = RewardRules.level(state.xp)
@@ -157,9 +159,9 @@ end
 
 -- Coins ----------------------------------------------------------------------
 
--- Bought and debug coins are never multiplied, and battle pass coins are what the window says.
+-- Bought and debug coins are never multiplied; battle pass, box and rebirth coins are what their window says.
 function RewardRules.isMultiplied(reason: string): boolean
-	return reason ~= "Purchase" and reason ~= "Debug" and reason ~= "Season"
+	return reason ~= "Purchase" and reason ~= "Debug" and reason ~= "Season" and reason ~= "Growth"
 end
 
 -- A whole number of coins, 0 for anything that is not a positive finite number.

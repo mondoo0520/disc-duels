@@ -5,10 +5,11 @@
 export type Item = {
 	id: string,
 	kind: string,
-	source: string, -- Default, Coins, Level, Pass or Season (taken from the battle pass)
+	source: string, -- Default, Coins, Level, Pass, Season (taken from the battle pass), Box or Rebirth
 	price: number?,
 	level: number?,
 	pass: string?,
+	rebirth: number?,
 }
 
 export type Passes = { [string]: boolean }
@@ -17,17 +18,19 @@ export type Reason = "NotReady" | "Unknown" | "NotForSale" | "Owned" | "NotOwned
 
 local ShopRules = {}
 
-ShopRules.KINDS = { "Disc", "Trail", "KO" }
+ShopRules.KINDS = { "Disc", "Trail", "KO", "Skill", "Emote" }
 
 function ShopRules.owns(item: Item, profile: any, level: number, passes: Passes): boolean
 	if item.source == "Default" then
 		return true
-	elseif item.source == "Coins" or item.source == "Season" then
+	elseif item.source == "Coins" or item.source == "Season" or item.source == "Box" then
 		return profile.owned[item.id] == true
 	elseif item.source == "Level" then
 		return item.level ~= nil and level >= item.level
 	elseif item.source == "Pass" then
 		return item.pass ~= nil and passes[item.pass] == true
+	elseif item.source == "Rebirth" then
+		return item.rebirth ~= nil and profile.rebirth >= item.rebirth
 	end
 	return false
 end

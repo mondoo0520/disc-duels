@@ -1,5 +1,5 @@
 --!strict
--- The only writer of the EquipDisc, EquipTrail and EquipKO attributes (on a Player or a bot Model).
+-- The only writer of the Equip attributes (EquipDisc, EquipTrail, EquipKO, EquipSkill, EquipEmote; on a Player or a bot Model).
 -- There is no ownership check here: callers decide who may wear what. Nothing comes from the client.
 
 local Players = game:GetService("Players")
@@ -11,6 +11,8 @@ local ATTRIBUTES: { [Cosmetics.Kind]: string } = {
 	Disc = "EquipDisc",
 	Trail = "EquipTrail",
 	KO = "EquipKO",
+	Skill = "EquipSkill",
+	Emote = "EquipEmote",
 }
 
 local EquipService = {}

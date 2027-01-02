@@ -85,7 +85,7 @@ local env = setmetatable({
 local Service = (setfenv :: any)(chunk, env)()
 
 local function seenNow(changes: { [string]: any }): any
-	local base: { [string]: any } = { hit = false, parried = false, throws = 0, bounces = 0, dashes = 0, knockouts = 0 }
+	local base: { [string]: any } = { hit = false, parries = 0, throws = 0, bounces = 0, dashes = 0, knockouts = 0 }
 	for key, value in changes do
 		base[key] = value
 	end
@@ -104,7 +104,14 @@ check("nobody stays stuck on the throw step", done("Throw", { throws = 5 }))
 check("a bounce needs a throw of this step", not done("Bounce", { bounces = 2 }))
 check("a throw without a bounce is not enough", not done("Bounce", { throws = 1 }))
 check("a bounced throw ends the bounce step", done("Bounce", { throws = 1, bounces = 1 }))
-check("a parry ends the parry step", done("Parry", { parried = true }))
+check("one parry is not enough", not done("Parry", { parries = 1 }))
+check("the second parry ends the parry step", done("Parry", { parries = 2 }))
+for _, step in Defs.STEPS do
+	check(step.id .. " says why", #step.detail > 0 and (utf8.len(step.detail) or 99) <= 32, step.detail)
+	if step.id == "Parry" then
+		check("the parry step tells the real number", step.need ~= nil and done("Parry", { parries = step.need }) and not done("Parry", { parries = step.need - 1 }))
+	end
+end
 check("being hit a few times does not", not done("Parry", { knockouts = 5 }))
 check("nobody stays stuck on the parry step", done("Parry", { knockouts = 6 }))
 check("a dash ends the dash step", done("Dash", { dashes = 1 }))

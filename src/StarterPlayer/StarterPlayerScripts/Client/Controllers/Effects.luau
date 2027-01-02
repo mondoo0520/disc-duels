@@ -9,6 +9,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config")) :: any
+local Skills = (require :: any)(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Defs"):WaitForChild("Skills"))
 local Cosmetics = require(Shared:WaitForChild("Defs"):WaitForChild("Cosmetics")) :: any
 local MatchState = (require :: any)(ReplicatedStorage:WaitForChild("Simulation"):WaitForChild("MatchState"))
 local Arena = require(script.Parent.Arena)
@@ -470,6 +471,13 @@ end
 
 -- `position` is in front of the parrying character, so the flash does not cover the body.
 -- `involved` is true when it was my disc that got parried. Returns how long the disc should stand still.
+local parryListeners: { (mine: boolean, involved: boolean, character: Instance?, color: Color3) -> () } = {}
+
+-- Every parry that is drawn. `involved`: it was my disc that came back.
+function Effects.onParry(fn: (mine: boolean, involved: boolean, character: Instance?, color: Color3) -> ())
+	table.insert(parryListeners, fn)
+end
+
 function Effects.parry(
 	mine: boolean,
 	involved: boolean,
@@ -482,6 +490,9 @@ function Effects.parry(
 ): number
 	local hot = heat(speed)
 	local stop = if mine then PARRY_STOP else PARRY_STOP_OTHER
+	for _, fn in parryListeners do
+		task.spawn(fn, mine, involved, character, color)
+	end
 	local scale = (if mine then 1 else 0.75) * (0.9 + 0.35 * hot)
 	fire(getPool("Parry", 2, PARRY_SPECS), position, color, scale, nil, nil, stop)
 	fire(getPool("Impact", 3, IMPACT_SPECS), position, color, scale, dir, nil, stop)
@@ -703,21 +714,31 @@ local function newStreaks(): Streaks
 	return { part = part, trails = trails, untilTime = 0 }
 end
 
+-- The skill slot: DashSeq counts every skill that was used.
 local function updateDash(match: Folder, mySlot: number, slot: number, state: SlotState, root: BasePart, now: number)
 	local seq = numberAttribute(root, "DashSeq")
 	local last = state.dashSeq
 	state.dashSeq = seq
 	if last and seq > last then
-		local streaks = state.streaks or newStreaks()
-		state.streaks = streaks
-		streaks.untilTime = now + Config.DashTime
-		streaks.part.Position = root.Position
-		Audio.play("Dash", root.Position, 0.85, if slot == mySlot then 0.6 else 0.4)
-		local color = ColorSequence.new(Effects.teamColor(match, mySlot, slot))
-		for _, trail in streaks.trails do
-			trail:Clear()
-			trail.Color = color
-			trail.Enabled = true
+		local skill = Skills.get(root:GetAttribute("Skill"))
+		local mine = Effects.teamColor(match, mySlot, slot)
+		Audio.play("Dash", root.Position, if skill.charge or skill.recall then 1.3 else 0.85, if slot == mySlot then 0.6 else 0.4)
+		if skill.charge or skill.recall then
+			-- Everybody sees that the next throw is special.
+			playRing(root.Position, 5, mine, 0.35, true)
+			if root.Parent then
+				Effects.flash(root.Parent, mine, 0.6, 0.35)
+			end
+		else
+			local streaks = state.streaks or newStreaks()
+			state.streaks = streaks
+			streaks.untilTime = now + math.max(skill.time, if skill.sprint then skill.lasts else 0, if skill.up then 0.4 else 0)
+			streaks.part.Position = root.Position
+			for _, trail in streaks.trails do
+				trail:Clear()
+				trail.Color = ColorSequence.new(mine)
+				trail.Enabled = true
+			end
 		end
 	end
 	local streaks = state.streaks

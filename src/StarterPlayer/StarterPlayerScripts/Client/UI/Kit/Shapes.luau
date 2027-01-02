@@ -189,6 +189,76 @@ function DRAW.Dash(icon) -- double chevron
 	end
 end
 
+function DRAW.Leap(icon) -- an arrow up from the ground
+	blob(icon, 0.5, 0.42, 0.16, 0.6)
+	blob(icon, 0.34, 0.24, 0.46, 0.15, -45)
+	blob(icon, 0.66, 0.24, 0.46, 0.15, 45)
+	blob(icon, 0.5, 0.9, 0.8, 0.13)
+end
+
+function DRAW.Sprint(icon) -- three speed lines behind a point
+	blob(icon, 0.72, 0.36, 0.5, 0.15, 45)
+	blob(icon, 0.72, 0.64, 0.5, 0.15, -45)
+	blob(icon, 0.38, 0.5, 0.66, 0.13)
+	blob(icon, 0.24, 0.24, 0.4, 0.12)
+	blob(icon, 0.24, 0.76, 0.4, 0.12)
+end
+
+function DRAW.Ricochet(icon) -- a path that bounces off a wall
+	blob(icon, 0.5, 0.9, 0.94, 0.12)
+	blob(icon, 0.28, 0.56, 0.72, 0.13, 58)
+	blob(icon, 0.66, 0.6, 0.6, 0.13, -58)
+	blob(icon, 0.82, 0.24, 0.3, 0.3)
+end
+
+function DRAW.Power(icon) -- a disc with its speed behind it
+	blob(icon, 0.7, 0.5, 0.52, 0.52)
+	blob(icon, 0.24, 0.3, 0.38, 0.12)
+	blob(icon, 0.2, 0.5, 0.36, 0.12)
+	blob(icon, 0.24, 0.7, 0.38, 0.12)
+end
+
+function DRAW.Recall(icon) -- a disc and an arrow back
+	blob(icon, 0.8, 0.5, 0.32, 0.32)
+	blob(icon, 0.36, 0.5, 0.52, 0.14)
+	blob(icon, 0.2, 0.37, 0.42, 0.14, -45)
+	blob(icon, 0.2, 0.63, 0.42, 0.14, 45)
+end
+
+function DRAW.Blink(icon) -- here, then there
+	blob(icon, 0.24, 0.72, 0.38, 0.38, 0, 0.16)
+	blob(icon, 0.47, 0.49, 0.1, 0.1)
+	blob(icon, 0.56, 0.4, 0.1, 0.1)
+	blob(icon, 0.76, 0.24, 0.42, 0.42)
+end
+
+function DRAW.Dance(icon) -- a figure with its arms up
+	blob(icon, 0.5, 0.17, 0.26, 0.26)
+	blob(icon, 0.5, 0.5, 0.2, 0.42)
+	blob(icon, 0.27, 0.3, 0.42, 0.12, 50)
+	blob(icon, 0.73, 0.3, 0.42, 0.12, -50)
+	blob(icon, 0.34, 0.8, 0.44, 0.13, -55)
+	blob(icon, 0.7, 0.78, 0.4, 0.13, 40)
+end
+
+function DRAW.Box(icon) -- a present
+	corner(blob(icon, 0.5, 0.64, 0.8, 0.56), 0.12)
+	corner(blob(icon, 0.5, 0.34, 0.94, 0.2), 0.3)
+	blob(icon, 0.36, 0.15, 0.3, 0.22, 20, 0.2)
+	blob(icon, 0.64, 0.15, 0.3, 0.22, -20, 0.2)
+	local band = blob(icon, 0.5, 0.64, 0.14, 0.54)
+	band.Name = "Hole"
+	band.BackgroundColor3 = COLOR.Base
+	corner(band, 0)
+end
+
+function DRAW.Rebirth(icon) -- a ring with an arrow up inside
+	blob(icon, 0.5, 0.5, 0.94, 0.94, 0, 0.11)
+	blob(icon, 0.5, 0.52, 0.13, 0.46)
+	blob(icon, 0.4, 0.38, 0.32, 0.13, -45)
+	blob(icon, 0.6, 0.38, 0.32, 0.13, 45)
+end
+
 function DRAW.Coin(icon)
 	blob(icon, 0.5, 0.5, 0.88, 0.88).BackgroundColor3 = COLOR.Coin
 	local ring = blob(icon, 0.5, 0.5, 0.6, 0.6, 0, 0.13)

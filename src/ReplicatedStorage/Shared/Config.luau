@@ -33,6 +33,11 @@ local Config = {
 	ParryGrace = 0.15, -- the disc rests on a person this long before it knocks them out
 	ParrySpeedMul = 1.15,
 
+	-- Warning on the screen edges (contract 26.1). Yellow from DangerNear studs, red from ParryWindow seconds before the hit
+	DangerNear = 45,
+	DangerClose = 14,
+	DangerLook = 1.3, -- seconds before the hit at which a disc on course starts to count
+
 	-- Dash (M2)
 	DashSpeed = 70,
 	DashTime = 0.18,

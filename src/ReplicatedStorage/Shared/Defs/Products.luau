@@ -14,6 +14,9 @@ export type Product = {
 	name: string, -- shown to players
 	note: string, -- one line under the name
 	coins: number?, -- coin packs only
+	boost: number?, -- a step of the experience chain (Defs.Growth.BOOSTS), sold one after the other
+	box: string?, -- one box of this kind (Defs.Growth)
+	gift: string?, -- key of the product that somebody else gets
 	season: number?, -- a row of the battle pass of that season: sold in its window, not with the bundles
 }
 
@@ -28,6 +31,23 @@ local ITEMS: { Product } = {
 	{ key = "S1Star", kind = "Pass", id = 2136487869, price = 249, name = "시즌 1 별빛 줄", note = "별빛 줄의 보상 30개", season = 1 },
 	{ key = "S1Galaxy", kind = "Pass", id = 2136850719, price = 599, name = "시즌 1 은하 줄", note = "별빛 줄과 은하 줄의 보상 60개", season = 1 },
 	{ key = "S1Upgrade", kind = "Pass", id = 2136878724, price = 349, name = "시즌 1 은하로 올리기", note = "별빛 줄이 있는 사람이 은하 줄을 더 열 때", season = 1 },
+	-- Experience chain: one step at a time, each replaces the one before.
+	{ key = "Boost1", kind = "Product", id = 0, price = 3, name = "경험치 1.5배", note = "레벨 경험치가 계속 1.5배", boost = 1 },
+	{ key = "Boost2", kind = "Product", id = 0, price = 7, name = "경험치 2배", note = "레벨 경험치가 계속 2배", boost = 2 },
+	{ key = "Boost3", kind = "Product", id = 0, price = 15, name = "경험치 2.5배", note = "레벨 경험치가 계속 2.5배", boost = 3 },
+	{ key = "Boost4", kind = "Product", id = 0, price = 29, name = "경험치 3배", note = "레벨 경험치가 계속 3배", boost = 4 },
+	{ key = "Boost5", kind = "Product", id = 0, price = 59, name = "경험치 4배", note = "레벨 경험치가 계속 4배", boost = 5 },
+	{ key = "Boost6", kind = "Product", id = 0, price = 99, name = "경험치 5배", note = "레벨 경험치가 계속 5배", boost = 6 },
+	-- Gifts: the same things for somebody else in the server.
+	{ key = "GiftDoubleCoins", kind = "Product", id = 0, price = 149, name = "선물: 코인 2배", note = "매치에서 받는 코인이 두 배", gift = "DoubleCoins" },
+	{ key = "GiftVip", kind = "Product", id = 0, price = 199, name = "선물: VIP", note = "칭호, 전용 궤적, 미션 보상 +50%", gift = "Vip" },
+	{ key = "GiftLimitedBundle", kind = "Product", id = 0, price = 249, name = "선물: 한정 꾸미기 묶음", note = "원반, 궤적, KO 이펙트 한 벌", gift = "LimitedBundle" },
+	{ key = "GiftCoinsSmall", kind = "Product", id = 0, price = 49, name = "선물: 코인 500", note = "고급 꾸미기 하나 값", gift = "CoinsSmall" },
+	{ key = "GiftCoinsMedium", kind = "Product", id = 0, price = 129, name = "선물: 코인 1,500", note = "희귀 하나에 고급 하나 값", gift = "CoinsMedium" },
+	{ key = "GiftCoinsLarge", kind = "Product", id = 0, price = 299, name = "선물: 코인 4,000", note = "전설 KO 이펙트 하나 값", gift = "CoinsLarge" },
+	-- Boxes. Only while Defs.Growth.SELL_BOXES is on, and never where the law forbids paid random items.
+	{ key = "BoxSkill", kind = "Product", id = 0, price = 39, name = "스킬 상자", note = "스킬 하나가 나와요", box = "Skill" },
+	{ key = "BoxEmote", kind = "Product", id = 0, price = 39, name = "춤 상자", note = "승리 춤 하나가 나와요", box = "Emote" },
 }
 
 local byKey: { [string]: Product } = {}

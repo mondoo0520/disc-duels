@@ -6,6 +6,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local MapService = require(script.Parent.MapService)
 local MatchRules = require(script.Parent.MatchRules)
 local MatchService = require(script.Parent.MatchService)
 local PadLogic = require(script.Parent.PadLogic)
@@ -104,9 +105,14 @@ local function startMatch(pad: PadEntry, now: number)
 	for i = 1, pad.b.count do
 		table.insert(people, { player = pad.b.queue[i], team = 2 })
 	end
+	local players = {}
+	for _, person in people do
+		table.insert(players, person.player)
+	end
 	local name, reason = MatchService.startMatch({
 		mode = pad.mode,
 		people = people,
+		arenaName = if pad.mode == "Practice" then nil else MapService.choose(players),
 		botLevel = pad.botLevel or (if pad.logic.fill then Config.FillBotLevel else nil),
 	})
 	if name then

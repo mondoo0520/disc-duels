@@ -1,15 +1,17 @@
 --!strict
--- Cosmetic catalog. Looks only: no cosmetic changes hit size, visible size, or the team and threat colors.
+-- Catalog of everything a player can own and wear. Apart from the kind "Skill" it is looks only: nothing else changes
+-- hit size, visible size, or the team and threat colors.
 -- The `look` fields are read only by the client view code (DiscPatterns, TrailStyles, KoStyles, Cards.CosmeticArt).
 -- look fields:
 --   Disc { pattern, material, body, accent?, detail?, grade? }  body and accent also color the chips of a parry or bounce
 --   Trail { style, colors? }  colors: up to 2, for the decoration only; the threat color replaces them
 --   KO { style, colors? }  colors: up to 4
+--   Skill { icon, text }, Emote { animation }
 -- Keep every color away from the team and threat colors: chips and bursts must not read as a team.
 
-export type Kind = "Disc" | "Trail" | "KO"
+export type Kind = "Disc" | "Trail" | "KO" | "Skill" | "Emote"
 export type Rarity = "Default" | "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary"
-export type Source = "Default" | "Coins" | "Level" | "Pass" | "Season"
+export type Source = "Default" | "Coins" | "Level" | "Pass" | "Season" | "Box" | "Rebirth"
 
 export type Cosmetic = {
 	id: string,
@@ -21,6 +23,8 @@ export type Cosmetic = {
 	level: number?, -- source "Level": unlocked from this level on
 	pass: string?, -- source "Pass": key in Defs.Products
 	season: number?, -- source "Season": a reward of that battle pass (where it sits is in Defs.Seasons)
+	weight: number?, -- source "Box": its chance in percent; all of one kind add up to 100
+	rebirth: number?, -- source "Rebirth": unlocked from this many rebirths on
 	look: { [string]: any },
 }
 
@@ -512,12 +516,207 @@ local ITEMS: { Cosmetic } = {
 		season = 1,
 		look = { style = "Aurora", colors = { rgb(100, 255, 150), rgb(180, 90, 255), rgb(250, 245, 255) } },
 	},
+
+	-- rebirths: known looks in gold and violet ---------------------------------
+	{
+		id = "disc_r1_gold",
+		kind = "Disc",
+		name = "황금 톱니",
+		rarity = "Epic",
+		source = "Rebirth",
+		rebirth = 1,
+		look = { pattern = "Gear", material = "Metal", body = rgb(250, 222, 105), accent = rgb(255, 246, 205), detail = rgb(110, 70, 20) },
+	},
+	{
+		id = "trail_r3_gold",
+		kind = "Trail",
+		name = "황금 혜성",
+		rarity = "Epic",
+		source = "Rebirth",
+		rebirth = 3,
+		look = { style = "Comet", colors = { rgb(255, 214, 92), rgb(255, 250, 225) } },
+	},
+	{
+		id = "ko_r5_gold",
+		kind = "KO",
+		name = "황금 기둥",
+		rarity = "Legendary",
+		source = "Rebirth",
+		rebirth = 5,
+		look = { style = "Pillar", colors = { rgb(255, 206, 70), rgb(255, 250, 225), rgb(200, 130, 255) } },
+	},
+
+	-- skills (what they do: Defs.Skills) --------------------------------------
+	{
+		id = "skill_dash",
+		kind = "Skill",
+		name = "대시",
+		rarity = "Default",
+		source = "Default",
+		look = { icon = "Dash", text = "움직이는 쪽으로 빠르게 피해요" },
+	},
+	{
+		id = "skill_leap",
+		kind = "Skill",
+		name = "높이뛰기",
+		rarity = "Common",
+		source = "Level",
+		level = 2,
+		look = { icon = "Leap", text = "높이 뛰어서 원반을 넘어요" },
+	},
+	{
+		id = "skill_sprint",
+		kind = "Skill",
+		name = "질주",
+		rarity = "Uncommon",
+		source = "Level",
+		level = 5,
+		look = { icon = "Sprint", text = "2초 동안 빨리 달려요" },
+	},
+	{
+		id = "skill_ricochet",
+		kind = "Skill",
+		name = "더 튕기기",
+		rarity = "Uncommon",
+		source = "Box",
+		weight = 40,
+		look = { icon = "Ricochet", text = "다음 원반이 벽에 3번 더 튕겨요" },
+	},
+	{
+		id = "skill_power",
+		kind = "Skill",
+		name = "강속구",
+		rarity = "Rare",
+		source = "Box",
+		weight = 25,
+		look = { icon = "Power", text = "다음 원반이 35% 빨라요" },
+	},
+	{
+		id = "skill_recall",
+		kind = "Skill",
+		name = "회수",
+		rarity = "Rare",
+		source = "Box",
+		weight = 25,
+		look = { icon = "Recall", text = "날아간 내 원반을 바로 불러와요" },
+	},
+	{
+		id = "skill_blink",
+		kind = "Skill",
+		name = "점멸",
+		rarity = "Epic",
+		source = "Box",
+		weight = 10,
+		look = { icon = "Blink", text = "대시보다 멀리 순간 이동해요" },
+	},
+
+	-- dances of the winner: animations by Roblox -------------------------------
+	{
+		id = "emote_default",
+		kind = "Emote",
+		name = "둠칫둠칫",
+		rarity = "Default",
+		source = "Default",
+		look = { animation = "rbxassetid://507771019" },
+	},
+	{
+		id = "emote_laugh",
+		kind = "Emote",
+		name = "배꼽 잡기",
+		rarity = "Common",
+		source = "Level",
+		level = 2,
+		look = { animation = "rbxassetid://507770818" },
+	},
+	{
+		id = "emote_point",
+		kind = "Emote",
+		name = "손가락질",
+		rarity = "Common",
+		source = "Level",
+		level = 4,
+		look = { animation = "rbxassetid://507770453" },
+	},
+	{
+		id = "emote_cute",
+		kind = "Emote",
+		name = "귀요미 춤",
+		rarity = "Uncommon",
+		source = "Box",
+		weight = 22,
+		look = { animation = "rbxassetid://4265725525" },
+	},
+	{
+		id = "emote_monkey",
+		kind = "Emote",
+		name = "원숭이 춤",
+		rarity = "Uncommon",
+		source = "Box",
+		weight = 22,
+		look = { animation = "rbxassetid://3333499508" },
+	},
+	{
+		id = "emote_robot",
+		kind = "Emote",
+		name = "로봇 춤",
+		rarity = "Rare",
+		source = "Box",
+		weight = 13,
+		look = { animation = "rbxassetid://3338025566" },
+	},
+	{
+		id = "emote_hype",
+		kind = "Emote",
+		name = "신난 춤",
+		rarity = "Rare",
+		source = "Box",
+		weight = 13,
+		look = { animation = "rbxassetid://3695333486" },
+	},
+	{
+		id = "emote_toprock",
+		kind = "Emote",
+		name = "톱 록",
+		rarity = "Rare",
+		source = "Box",
+		weight = 13,
+		look = { animation = "rbxassetid://3361276673" },
+	},
+	{
+		id = "emote_break",
+		kind = "Emote",
+		name = "브레이크댄스",
+		rarity = "Epic",
+		source = "Box",
+		weight = 7,
+		look = { animation = "rbxassetid://5915648917" },
+	},
+	{
+		id = "emote_floss",
+		kind = "Emote",
+		name = "플로스",
+		rarity = "Epic",
+		source = "Box",
+		weight = 7,
+		look = { animation = "rbxassetid://5917459365" },
+	},
+	{
+		id = "emote_fashion",
+		kind = "Emote",
+		name = "패션쇼",
+		rarity = "Legendary",
+		source = "Box",
+		weight = 3,
+		look = { animation = "rbxassetid://3333331310" },
+	},
 }
 
 local DEFAULT_ID: { [Kind]: string } = {
 	Disc = "disc_default",
 	Trail = "trail_default",
 	KO = "ko_default",
+	Skill = "skill_dash",
+	Emote = "emote_default",
 }
 
 local byId: { [string]: Cosmetic } = {}
@@ -526,6 +725,8 @@ for _, item in ITEMS do
 end
 
 local Cosmetics = {}
+
+Cosmetics.KINDS = { "Disc", "Trail", "KO", "Skill", "Emote" } :: { Kind }
 
 function Cosmetics.defaultId(kind: Kind): string
 	return DEFAULT_ID[kind]

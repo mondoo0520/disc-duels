@@ -1,6 +1,8 @@
 --!strict
 -- Parts that show people and cosmetics: faces, coins, rarity, previews and the cosmetic card.
 
+local Players = game:GetService("Players")
+
 local Shapes = require(script.Parent:WaitForChild("Shapes")) :: any
 local Tokens = require(script.Parent:WaitForChild("Tokens")) :: any
 local DiscPatterns = require(
@@ -215,9 +217,104 @@ function Cards.newTrailPicture(parent: Instance?)
 	return { frame = frame, set = CosmeticArt.newTrail(frame) }
 end
 
+-- The icon of a skill.
+function Cards.newSkillPicture(parent: Instance?)
+	local frame = squareBox(parent, "Skill")
+	local icon: Frame? = nil
+	return {
+		frame = frame,
+		set = function(look: any)
+			if icon then
+				icon:Destroy()
+			end
+			icon = Shapes.icon(frame, look.icon, {
+				AnchorPoint = CENTER,
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromScale(0.62, 0.62),
+			})
+		end,
+	}
+end
+
+-- A dance on a card: one figure for all of them. The live one is Cards.newDancer.
+function Cards.newEmotePicture(parent: Instance?)
+	local frame = squareBox(parent, "Emote")
+	Shapes.icon(frame, "Dance", {
+		AnchorPoint = CENTER,
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.66, 0.66),
+	})
+	return { frame = frame, set = function() end }
+end
+
+-- My own character doing the dance. One at a time: it is a whole body.
+function Cards.newDancer(parent: Instance?)
+	local frame = squareBox(parent, "Dancer")
+	local view = Shapes.make("ViewportFrame", frame, {
+		Name = "View",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Ambient = Color3.fromRGB(190, 195, 205),
+		LightColor = Color3.fromRGB(190, 190, 190),
+		LightDirection = Vector3.new(-0.4, -1, -0.6),
+	})
+	local camera = Shapes.make("Camera", view, { FieldOfView = 30 })
+	camera.CFrame = CFrame.lookAt(Vector3.new(0, 0.6, -13.5), Vector3.new(0, 0, 0))
+	view.CurrentCamera = camera
+	local world = Shapes.make("WorldModel", view)
+	local body: Model? = nil
+	local track: AnimationTrack? = nil
+	local function build(): Animator?
+		local character = Players.LocalPlayer.Character
+		if body or not character or not character:FindFirstChild("HumanoidRootPart") then
+			return body and body:FindFirstChildWhichIsA("Animator", true) or nil
+		end
+		local before = character.Archivable
+		character.Archivable = true
+		local copy = character:Clone()
+		character.Archivable = before
+		for _, item in copy:GetDescendants() do
+			if item:IsA("LuaSourceContainer") or item:IsA("BillboardGui") or item:IsA("Sound") then
+				item:Destroy()
+			end
+		end
+		local root = copy:FindFirstChild("HumanoidRootPart") :: BasePart
+		root.Anchored = true
+		copy:PivotTo(CFrame.new())
+		copy.Parent = world
+		body = copy
+		return copy:FindFirstChildWhichIsA("Animator", true)
+	end
+	return {
+		frame = frame,
+		set = function(look: any)
+			if track then
+				track:Stop(0)
+				track = nil
+			end
+			local animator = build()
+			if animator and look then
+				local animation = Instance.new("Animation")
+				animation.AnimationId = look.animation
+				local playing = animator:LoadAnimation(animation)
+				playing.Looped = true
+				playing.Priority = Enum.AnimationPriority.Action4
+				playing:Play(0)
+				track = playing
+			end
+		end,
+	}
+end
+
 -- ---------------------------------------------------------------- cosmetic card
 
-local PICTURES = { Disc = Cards.newDiscView, KO = Cards.newKoPicture, Trail = Cards.newTrailPicture }
+local PICTURES = {
+	Disc = Cards.newDiscView,
+	KO = Cards.newKoPicture,
+	Trail = Cards.newTrailPicture,
+	Skill = Cards.newSkillPicture,
+	Emote = Cards.newEmotePicture,
+}
 
 -- Fills its parent cell (190x192 units in the mockup). `item` is an entry of the cosmetics table.
 function Cards.newCard(parent: Instance?, onPick: ((item: any) -> ())?)

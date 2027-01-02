@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local Skills = require(ReplicatedStorage.Shared.Defs.Skills)
 local Discs = require(script.Parent.Discs)
 local MatchState = require(script.Parent.MatchState)
 local Rules = require(script.Parent.Rules)
@@ -31,6 +32,10 @@ local function clearTimers(root: BasePart)
 	root:SetAttribute("DashReadyAt", 0)
 	root:SetAttribute("DashEndsAt", 0)
 	root:SetAttribute("DashDir", Vector3.zero)
+	root:SetAttribute("SprintUntil", 0)
+	root:SetAttribute("Charge", "")
+	root:SetAttribute("ChargeUntil", 0)
+	root:SetAttribute("RecallAsked", false)
 end
 
 local function clearState(root: BasePart, ko: boolean)
@@ -73,6 +78,10 @@ local function resetParticipant(match: Folder, slot: number, root: BasePart, hum
 		and MatchState.isLive(match)
 		and not MatchState.isPractice(match)
 	clearState(root, isLate)
+	-- The skill stays the same for the round. The tutorial teaches the dash; bots have no EquipSkill and dash too.
+	local player = MatchState.getPlayer(MatchState.idOf(match, slot))
+	local wanted = if player and match:GetAttribute("Tutorial") ~= true then player:GetAttribute("EquipSkill") else nil
+	root:SetAttribute("Skill", Skills.get(wanted).id)
 	root:SetAttribute("RoundSeen", roundId)
 end
 

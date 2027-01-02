@@ -46,8 +46,9 @@ local function find(kind: string, id: string): any
 	return if Cosmetics.exists(kind, id) then Cosmetics.get(kind, id) else nil
 end
 
+-- The best level ever: a rebirth takes no reward away.
 local function levelOf(profile: any): number
-	return (RewardRules.level(profile.xp))
+	return math.max((RewardRules.level(profile.xp)), profile.bestLevel)
 end
 
 -- Writes Owned and what the player wears. Something not owned shows as the default, but the profile keeps the

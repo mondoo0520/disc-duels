@@ -14,7 +14,7 @@ local MatchState = require(ReplicatedStorage.Simulation.MatchState)
 local NavGrid = require(script.Parent.NavGrid)
 local ServerIntents = require(ReplicatedStorage.Simulation.ServerIntents)
 
-local COSMETIC_KINDS: { Cosmetics.Kind } = { "Disc", "Trail", "KO" }
+local COSMETIC_KINDS: { Cosmetics.Kind } = { "Disc", "Trail", "KO", "Emote" }
 local TRAINER_AIM_INTERVAL = 0.1
 local GROUND_REACH = 14 -- studs below an enemy to look for the ground it jumped from
 

@@ -7,9 +7,18 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 -- Edit mode caches required modules, so both are loaded fresh: Config from a clone, Rules on top of it.
 local Config = require(ReplicatedStorage.Shared.Config:Clone()) :: typeof(require(ReplicatedStorage.Shared.Config))
 local chunk = assert((loadstring :: any)(ReplicatedStorage.Simulation.Rules.Source, "Rules"))
+local Skills = (setfenv :: any)(
+	assert((loadstring :: any)(ReplicatedStorage.Shared.Defs.Skills.Source, "Skills")),
+	setmetatable({
+		script = ReplicatedStorage.Shared.Defs.Skills,
+		require = function()
+			return Config
+		end,
+	}, { __index = (getfenv :: any)() })
+)()
 local env = setmetatable({
-	require = function()
-		return Config
+	require = function(module: Instance): any
+		return if module.Name == "Skills" then Skills else Config
 	end,
 }, { __index = (getfenv :: any)() })
 local Rules = (setfenv :: any)(chunk, env)() :: typeof(require(ReplicatedStorage.Simulation.Rules))
@@ -96,8 +105,26 @@ do
 end
 
 -- Dash
-local endsAt, dashReadyAt = Rules.startDash(NOW)
+local endsAt, dashReadyAt = Rules.startDash(NOW, Skills.get("skill_dash"))
 check("dash length", near(endsAt - NOW, Config.DashTime))
 check("dash cooldown counts from the press", near(dashReadyAt - NOW, Config.DashCooldown))
+
+
+-- Skills
+check("unknown skills are the dash", Skills.get("nope").id == Skills.DEFAULT and Skills.get(nil).id == Skills.DEFAULT)
+for _, skill in Skills.LIST do
+	local pushEnds, readyAt = Rules.startDash(NOW, skill)
+	check(skill.id .. " cooldown", near(readyAt - NOW, skill.cooldown) and skill.cooldown >= 1)
+	check(skill.id .. " push", if skill.speed > 0 then near(pushEnds - NOW, skill.time) else pushEnds == 0)
+end
+do
+	local speed, bounces = Rules.charged("Power", 60, 2)
+	check("power throw is faster", near(speed, math.min(60 * Skills.POWER, Config.MaxDiscSpeed)) and bounces == 2, speed)
+	check("power throw keeps the top speed", Rules.charged("Power", Config.MaxDiscSpeed, 2) == Config.MaxDiscSpeed)
+	speed, bounces = Rules.charged("Ricochet", 60, 2)
+	check("ricochet adds bounces only", speed == 60 and bounces == 2 + Skills.RICOCHET)
+	speed, bounces = Rules.charged("", 60, 2)
+	check("no charge changes nothing", speed == 60 and bounces == 2)
+end
 
 return result

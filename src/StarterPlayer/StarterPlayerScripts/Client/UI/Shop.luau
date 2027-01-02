@@ -198,6 +198,8 @@ local handlers = {
 			if BattlePass then
 				BattlePass.open() -- closes this window
 			end
+		elseif act == "Boxes" then
+			Windows.go("Boxes")
 		elseif act then
 			if act == "Buy" then
 				notePick() -- the card may have been picked for the player
@@ -259,7 +261,8 @@ function Shop.close()
 	table.clear(connections)
 end
 
-function Shop.open()
+-- `kind` opens the page of that kind, as when somebody wants to change the skill.
+function Shop.open(kind: string?)
 	if opened or not refs or Arena.current() then
 		return
 	end
@@ -268,6 +271,10 @@ function Shop.open()
 	view = Model.read(player)
 	tab, chosen = Model.start(view)
 	touched, pickNoted, openedAt = false, false, os.clock()
+	local asked = if type(kind) == "string" then table.find(Model.KINDS, kind) else nil
+	if asked then
+		tab, touched = asked, true
+	end
 	show(true)
 	draw()
 	refs.reveal(tab, chosenId())
@@ -319,7 +326,9 @@ local function addPrompt()
 	made.MaxActivationDistance = PROMPT_DISTANCE
 	made.RequiresLineOfSight = false -- the counter stands between the player and the part
 	made.Enabled = not opened
-	made.Triggered:Connect(Shop.open)
+	made.Triggered:Connect(function()
+		Shop.open()
+	end)
 	made.Parent = holder
 	prompt = made
 end
@@ -332,7 +341,7 @@ function Shop.start()
 	refs = Shop.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	refs.window.onClose(Shop.close)
 	UiKeys.onPressed({ Enum.KeyCode.ButtonB }, Shop.isOpen, Shop.close)
-	Windows.add("Shop", Shop.isOpen, Shop.close)
+	Windows.add("Shop", Shop.isOpen, Shop.close, Shop.open)
 	local remotes = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes")
 	request = remotes:WaitForChild("ShopRequest") :: RemoteEvent
 	;(remotes:WaitForChild("ShopResult") :: RemoteEvent).OnClientEvent:Connect(onResult)
