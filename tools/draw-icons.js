@@ -1,4 +1,4 @@
-// Draws the six product icons as SVG pages: node tools/draw-icons.js <out folder>
+// Draws the product icons as SVG pages: node tools/draw-icons.js <out folder>
 // Each page is 512x512. Roblox crops icons to a circle, so everything that matters stays inside r = 236.
 // The colors come from UI/Kit/Tokens.luau (coin, rarity) and Defs/Cosmetics.luau (eclipse set).
 const fs = require("fs");
@@ -150,6 +150,49 @@ icons.CoinsMedium = background("#7aa2ff", "#2440a6", 14, 0.08) + shadow(256, 396
 		+ sparkle(112, 146, 28) + sparkle(402, 126, 32) + sparkle(436, 214, 17);
 }
 
+// Battle pass rows under an aurora: a star on the game's disc, a ringed galaxy, and the galaxy with an arrow up.
+{
+	const aurora = (c1, c2) => `<defs><linearGradient id="au" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c1}" stop-opacity="0"/><stop offset="0.55" stop-color="${c1}" stop-opacity="0.75"/><stop offset="1" stop-color="${c2}" stop-opacity="0.95"/></linearGradient></defs>`
+		+ `<path d="M -10 60 Q 90 0 180 70 T 360 60 T 530 40 V 190 Q 440 250 350 190 T 170 210 T -10 200 Z" fill="url(#au)"/>`;
+	const star = (x, y, r, fill, edge) => {
+		let p = "";
+		for (let i = 0; i < 10; i++) {
+			const a = (i / 10) * Math.PI * 2 - Math.PI / 2, q = i % 2 ? r * 0.52 : r;
+			p += `${f(x + Math.cos(a) * q)},${f(y + Math.sin(a) * q)} `;
+		}
+		return `<polygon points="${p}" fill="${INK}" stroke="${INK}" stroke-width="${f(edge * 2.2)}" stroke-linejoin="round"/><polygon points="${p}" fill="${fill}" stroke="${fill}" stroke-width="${f(edge * 0.8)}" stroke-linejoin="round"/>`;
+	};
+	icons.S1Star = background("#3f6fd8", "#101c52", 14, 0.05) + aurora("#5dffc6", "#3ec6ff") + shadow(256, 440, 170, 24) + disc(256, 356, 176, 38)
+		+ star(256, 220, 118, "url(#gold)", 20) + `<path d="M 226 176 L 246 138" stroke="#fff8d6" stroke-width="13" stroke-linecap="round"/>`
+		+ sparkle(108, 250, 26) + sparkle(404, 262, 30) + sparkle(372, 120, 18);
+
+	const galaxy = (x, y, r) => {
+		let s = `<defs><radialGradient id="gx"><stop offset="0" stop-color="#fff"/><stop offset="0.22" stop-color="#ffc4f4"/><stop offset="0.6" stop-color="#a24bff"/><stop offset="1" stop-color="#33106e"/></radialGradient></defs>`;
+		s += `<circle cx="${x}" cy="${y}" r="${r + 12}" fill="${INK}"/><circle cx="${x}" cy="${y}" r="${r}" fill="url(#gx)"/>`;
+		for (let arm = 0; arm < 3; arm++) {
+			let d = "";
+			for (let i = 0; i <= 24; i++) {
+				const a = (arm / 3) * Math.PI * 2 + i * 0.13, q = r * (0.14 + (i / 24) * 0.74);
+				d += `${i ? "L" : "M"} ${f(x + Math.cos(a) * q)} ${f(y + Math.sin(a) * q)} `;
+			}
+			s += `<path d="${d}" fill="none" stroke="#ffe9ff" stroke-width="${f(r * 0.11)}" stroke-linecap="round" opacity="0.9"/>`;
+		}
+		return s + `<circle cx="${x}" cy="${y}" r="${f(r * 0.2)}" fill="#fff"/>`;
+	};
+	const band = (x, y, rx, ry, front) => {
+		const d = `M ${x - rx} ${y} A ${rx} ${ry} 0 0 ${front ? 0 : 1} ${x + rx} ${y}`;
+		return `<g transform="rotate(-16 ${x} ${y})" fill="none" stroke-linecap="round"><path d="${d}" stroke="${INK}" stroke-width="42"/><path d="${d}" stroke="url(#gold)" stroke-width="22"/></g>`;
+	};
+	const world = (x, y, k) => band(x, y, 206 * k, 62 * k, false) + galaxy(x, y, 132 * k) + band(x, y, 206 * k, 62 * k, true);
+	icons.S1Galaxy = background("#9a3fd6", "#26083f", 14, 0.06) + aurora("#ff7be0", "#8f5bff") + world(256, 262, 1)
+		+ sparkle(128, 128, 28) + sparkle(384, 116, 22) + sparkle(372, 400, 30, "#ffe48a") + sparkle(150, 402, 18);
+
+	const arrow = "M 372 236 L 444 318 H 404 V 404 H 340 V 318 H 300 Z";
+	icons.S1Upgrade = background("#2fae9b", "#0c2c52", 14, 0.06) + aurora("#b9ff7a", "#3effd0") + world(226, 232, 0.84)
+		+ `<path d="${arrow}" fill="${INK}" stroke="${INK}" stroke-width="40" stroke-linejoin="round"/><path d="${arrow}" fill="#7dff8a" stroke="#7dff8a" stroke-width="12" stroke-linejoin="round"/>`
+		+ sparkle(122, 372, 26) + sparkle(352, 104, 22);
+}
+
 fs.mkdirSync(out, { recursive: true });
 for (const [name, body] of Object.entries(icons)) {
 	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">${defs}${body}</svg>`;
@@ -161,6 +204,6 @@ const names = Object.keys(icons);
 const img = (n, s, round) => `<img src="${n}.svg" width="${s}" height="${s}" style="border-radius:${round ? "50%" : "14px"}">`;
 fs.writeFileSync(path.join(out, "sheet.html"), `<!doctype html><style>body{margin:0;background:#141822;padding:24px;width:1032px;box-sizing:border-box}
 .r{display:flex;gap:24px;margin-bottom:24px;align-items:center}</style>
-<div class=r>${names.slice(0, 3).map((n) => img(n, 312)).join("")}</div><div class=r>${names.slice(3).map((n) => img(n, 312)).join("")}</div>
-<div class=r>${names.map((n) => img(n, 110, true)).join("")}</div><div class=r>${names.map((n) => img(n, 48, true)).join("")}${names.map((n) => img(n, 28, true)).join("")}</div>`);
+<div class=r>${names.slice(0, 3).map((n) => img(n, 312)).join("")}</div><div class=r>${names.slice(3, 6).map((n) => img(n, 312)).join("")}</div><div class=r>${names.slice(6).map((n) => img(n, 312)).join("")}</div>
+<div class=r>${names.map((n) => img(n, 90, true)).join("")}</div><div class=r>${names.map((n) => img(n, 48, true)).join("")}${names.map((n) => img(n, 28, true)).join("")}</div>`);
 console.log(names.join(" "));

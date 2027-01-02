@@ -1,5 +1,5 @@
 --!strict
--- Robux products, created on Roblox on 2026-12-30. They cannot be deleted there: look them up before making another.
+-- Robux products, created on Roblox on 2026-12-30 (the bundles) and 2027-01-02 (season 1). They cannot be deleted there: look them up before making another.
 -- An id of 0 means the product does not exist: its button reads "준비 중" and no purchase prompt opens.
 -- The real price and the icon are set on Roblox and read from there; `price` is what it was created with.
 -- Owned by the lead.
@@ -24,10 +24,10 @@ local ITEMS: { Product } = {
 	{ key = "CoinsSmall", kind = "Product", id = 3755671011, price = 49, name = "코인 500", note = "고급 꾸미기 하나 값", coins = 500 },
 	{ key = "CoinsMedium", kind = "Product", id = 3755671023, price = 129, name = "코인 1,500", note = "희귀 하나에 고급 하나 값", coins = 1500 },
 	{ key = "CoinsLarge", kind = "Product", id = 3755671033, price = 299, name = "코인 4,000", note = "전설 KO 이펙트 하나 값", coins = 4000 },
-	-- Battle pass, season 1. Not made on Roblox yet: `price` is the recommended one (docs/RELEASE.md).
-	{ key = "S1Star", kind = "Pass", id = 0, price = 249, name = "시즌 1 별빛 줄", note = "별빛 줄의 보상 30개", season = 1 },
-	{ key = "S1Galaxy", kind = "Pass", id = 0, price = 599, name = "시즌 1 은하 줄", note = "별빛 줄과 은하 줄의 보상 60개", season = 1 },
-	{ key = "S1Upgrade", kind = "Pass", id = 0, price = 349, name = "시즌 1 은하로 올리기", note = "별빛 줄이 있는 사람이 은하 줄을 더 열 때", season = 1 },
+	-- Battle pass, season 1.
+	{ key = "S1Star", kind = "Pass", id = 2136487869, price = 249, name = "시즌 1 별빛 줄", note = "별빛 줄의 보상 30개", season = 1 },
+	{ key = "S1Galaxy", kind = "Pass", id = 2136850719, price = 599, name = "시즌 1 은하 줄", note = "별빛 줄과 은하 줄의 보상 60개", season = 1 },
+	{ key = "S1Upgrade", kind = "Pass", id = 2136878724, price = 349, name = "시즌 1 은하로 올리기", note = "별빛 줄이 있는 사람이 은하 줄을 더 열 때", season = 1 },
 }
 
 local byKey: { [string]: Product } = {}
