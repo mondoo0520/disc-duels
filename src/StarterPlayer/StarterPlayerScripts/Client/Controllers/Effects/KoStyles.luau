@@ -450,4 +450,94 @@ function KoStyles.Eclipse(look: any): { Spec }
 	}
 end
 
+-- Stars thrown up that arch over and fall back in burning streaks.
+function KoStyles.Meteors(look: any): { Spec }
+	return {
+		flash(colorOf(look, 1), 13),
+		spec(16, {
+			Texture = CIRCLE,
+			Color = ColorSequence.new(colorOf(look, 1), colorOf(look, 3)),
+			EmissionDirection = Enum.NormalId.Top,
+			Lifetime = NumberRange.new(1, 1.35),
+			Speed = NumberRange.new(34, 52),
+			SpreadAngle = Vector2.new(42, 42),
+			Acceleration = Vector3.new(0, -85, 0),
+			Orientation = Enum.ParticleOrientation.VelocityParallel,
+			Squash = NumberSequence.new(2.2),
+			Size = curve({ 0, 0.5 }, { 0.3, 1.1 }, { 0.85, 1.3 }, { 1, 0 }),
+			LightEmission = 0.1,
+			Brightness = 1.3,
+		}),
+		spec(20, {
+			Texture = SPARKLE,
+			Color = ColorSequence.new(colorOf(look, 2), colorOf(look, 3)),
+			EmissionDirection = Enum.NormalId.Top,
+			Lifetime = NumberRange.new(1, 1.45),
+			Speed = NumberRange.new(24, 46),
+			SpreadAngle = Vector2.new(50, 50),
+			Acceleration = Vector3.new(0, -60, 0),
+			Rotation = NumberRange.new(0, 90),
+			RotSpeed = NumberRange.new(-240, 240),
+			Size = curve({ 0, 0.6 }, { 0.4, 2.4 }, { 1, 0 }),
+			LightEmission = 0.5,
+			Brightness = 1.8,
+		}),
+		spec(2, {
+			Texture = RING,
+			Color = ColorSequence.new(colorOf(look, 3)),
+			EmissionDirection = Enum.NormalId.Top,
+			Orientation = Enum.ParticleOrientation.VelocityPerpendicular,
+			Lifetime = NumberRange.new(0.5, 0.8),
+			Speed = NumberRange.new(0.05),
+			Size = NumberSequence.new(2, 12),
+			Transparency = NumberSequence.new(0, 1),
+			LightEmission = 0.6,
+			Brightness = 3,
+		}),
+		cloud(10, 20),
+	}
+end
+
+-- Curtains of light rise around the spot in two colors, sway outwards and fade into stars.
+function KoStyles.Aurora(look: any): { Spec }
+	local function curtain(index: number, count: number, speed: number, size: number): Spec
+		return spec(count, {
+			Texture = CIRCLE,
+			Color = ColorSequence.new(colorOf(look, index), colorOf(look, 3 - index)),
+			EmissionDirection = Enum.NormalId.Front,
+			Lifetime = NumberRange.new(1, 1.3),
+			Speed = NumberRange.new(speed * 0.7, speed),
+			SpreadAngle = Vector2.new(0, 180), -- flat: all around, not up or down
+			Drag = 4,
+			Acceleration = Vector3.new(0, 7, 0),
+			Orientation = Enum.ParticleOrientation.FacingCameraWorldUp,
+			Squash = curve({ 0, 0.5 }, { 0.25, 2.2 }, { 1, 2.8 }),
+			Size = curve({ 0, 0.6 }, { 0.25, size }, { 0.7, size * 0.8 }, { 1, 0 }),
+			Transparency = curve({ 0, 0.05 }, { 0.6, 0.25 }, { 1, 1 }),
+			LightEmission = 0.05,
+			Brightness = 1.25,
+		})
+	end
+	return {
+		flash(colorOf(look, 3), 14),
+		curtain(1, 12, 26, 3.4),
+		curtain(2, 9, 14, 4.2),
+		spec(24, {
+			Texture = SPARKLE,
+			Color = ColorSequence.new(colorOf(look, 3), colorOf(look, 1)),
+			Lifetime = NumberRange.new(1, 1.5),
+			Speed = NumberRange.new(10, 34),
+			SpreadAngle = ALL_AROUND,
+			Drag = 3,
+			Acceleration = Vector3.new(0, 9, 0),
+			Rotation = NumberRange.new(0, 90),
+			Size = curve({ 0, 0 }, { 0.35, 0.4 }, { 0.5, 2.6 }, { 0.65, 0.9 }, { 0.8, 2.2 }, { 1, 0 }),
+			LightEmission = 1,
+			Brightness = 3.5,
+			ZOffset = 1,
+		}),
+		cloud(10, 22),
+	}
+end
+
 return KoStyles

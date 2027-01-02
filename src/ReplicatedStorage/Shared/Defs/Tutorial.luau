@@ -20,7 +20,20 @@ Tutorial.STEPS = {
 	{ id = "Dash", kind = "Dash", name = "대시", text = "움직이면서 대시로 원반을 피하세요", botThrows = true },
 } :: { Step }
 
--- The player attribute TutorialStep: 0 outside, 1..#STEPS while learning, DONE for the short goodbye.
+-- The window before the first step (contract 24.3): what the game is and the controls of the device in use.
+export type Guide = { mouse: string, touch: string, pad: string, icon: string, name: string }
+Tutorial.TITLE = "원반 결투"
+Tutorial.ABOUT = "벽에 튕기는 원반 하나로 상대를 맞히는 결투 게임이에요"
+Tutorial.LENGTH = "조작을 배우는 1분 튜토리얼이에요. 준비되면 시작을 눌러요"
+Tutorial.GUIDE = {
+	{ icon = "Disc", name = "던지기", mouse = "좌클릭", touch = "버튼을 누르고 조준, 떼면 던지기", pad = "R2" },
+	{ icon = "Parry", name = "받아치기", mouse = "우클릭", touch = "제일 큰 버튼", pad = "L2" },
+	{ icon = "Dash", name = "대시", mouse = "Shift", touch = "대시 버튼", pad = "B" },
+	{ icon = "Target", name = "조준", mouse = "카메라가 저절로 고정돼요. 마우스로 봐요", touch = "화면을 끌어서 봐요", pad = "오른쪽 스틱" },
+} :: { Guide }
+
+-- The player attribute TutorialStep: INTRO while that window is open, 0 outside, 1..#STEPS while learning, DONE for the short goodbye.
 Tutorial.DONE = #Tutorial.STEPS + 1
+Tutorial.INTRO = -1
 
 return Tutorial

@@ -16,11 +16,18 @@ local MatchState = (require :: any)(
 )
 local Arena = require(script.Parent.Arena)
 local SeeThrough = require(script:WaitForChild("SeeThrough")) :: any
+local UiKeys = require(script.Parent:WaitForChild("UiKeys")) :: any
+local Windows = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
+local TUTORIAL_INTRO = (require :: any)(
+	game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Defs"):WaitForChild("Tutorial")
+).INTRO
 
 local STEP_NAME = "DiscDuelsCamera"
 local SHOULDER_RIGHT = 2.2
 local SHOULDER_UP = 0.8
 local DISTANCE = 11 -- fixed zoom during a match
+local LOCK_KEY = Enum.KeyCode.LeftShift -- in the lobby; in a match the same key is the dash
+local LOCK_RIGHT = 1.8
 local BLEND_TIME = 0.25 -- moving in and out of the shoulder view
 local ROUND_PITCH = math.rad(-1.5) -- puts the crosshair on the body of somebody on the far side: discs go where it points
 local LOBBY_PITCH = math.rad(-3.5) -- the signs over the gates stay clear of the bar at the top of a phone
@@ -81,6 +88,9 @@ local player = Players.LocalPlayer
 local started = false
 local saved: Saved? = nil
 local mouseLocked = false
+local lobbyLock = false -- what the player chose; kept through a match
+local lobbyWeight = 0
+local lobbyParams: RaycastParams? = nil
 local weight = 0 -- 0 default view, 1 shoulder view
 local pull = 0 -- studs the floor takes off the camera distance
 
@@ -318,16 +328,51 @@ local function setMatchMode(on: boolean)
 end
 
 -- The default camera rewrites MouseBehavior every frame, so the lock is written again after it.
-local function setMouseLock(on: boolean)
+-- `icon`: the pointer stays in view (the lobby has no crosshair).
+local function setMouseLock(on: boolean, icon: boolean)
 	if on then
 		mouseLocked = true
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		UserInputService.MouseIconEnabled = false
+		UserInputService.MouseIconEnabled = icon
 	elseif mouseLocked then
 		mouseLocked = false
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 	end
+end
+
+-- The player may lock the view in the lobby: a mouse, no match.
+function Camera.canLobbyLock(): boolean
+	return UserInputService.PreferredInput == Enum.PreferredInput.KeyboardAndMouse and Arena.current() == nil
+end
+
+-- Locked right now. An open window or the Roblox menu frees the mouse until it closes.
+function Camera.isLobbyLocked(): boolean
+	return lobbyLock and Camera.canLobbyLock() and not GuiService.MenuIsOpen and not Windows.anyOpen()
+end
+
+-- Moves the lobby view beside the character, so the middle of the screen is free. The default camera rebuilds its
+-- position every frame, so this never adds up.
+local function lobbyShoulder(camera: Camera, dt: number)
+	lobbyWeight = math.clamp(lobbyWeight + (if Camera.isLobbyLocked() then dt else -dt) / BLEND_TIME, 0, 1)
+	if lobbyWeight <= 0 or camera.CameraType ~= Enum.CameraType.Custom then
+		return
+	end
+	local params = lobbyParams
+	if not params then
+		local lobby = Workspace:FindFirstChild("Lobby")
+		if not lobby then
+			return
+		end
+		params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.RespectCanCollide = true
+		params.FilterDescendantsInstances = { lobby }
+		lobbyParams = params
+	end
+	local move = camera.CFrame.RightVector * LOCK_RIGHT * lobbyWeight
+	local hit = Workspace:Spherecast(camera.CFrame.Position, CAST_RADIUS, move, params :: RaycastParams)
+	camera.CFrame += if hit then move.Unit * math.max(0, hit.Distance - CAST_SKIN) else move
 end
 
 -- Turns the view to FaceN on every new round. Held until the character stands on its spawn,
@@ -591,12 +636,12 @@ local function step(dt: number)
 	local match, slot = Arena.current()
 	local active = match ~= nil and slot ~= nil and match:GetAttribute("Phase") ~= "Closing"
 	setMatchMode(active)
-	setMouseLock(
-		active
-			and Arena.isFighting(match)
-			and UserInputService.PreferredInput == Enum.PreferredInput.KeyboardAndMouse
-			and not GuiService.MenuIsOpen
-	)
+	local fighting = active
+		and Arena.isFighting(match)
+		and UserInputService.PreferredInput == Enum.PreferredInput.KeyboardAndMouse
+		and not GuiService.MenuIsOpen
+		and player:GetAttribute("TutorialStep") ~= TUTORIAL_INTRO -- its window has buttons
+	setMouseLock(fighting or Camera.isLobbyLocked(), not fighting)
 	setArena(if active and match then Arena.model(match) else nil)
 	weight = math.clamp(weight + (if active then dt else -dt) / BLEND_TIME, 0, 1)
 
@@ -631,10 +676,16 @@ local function step(dt: number)
 			end
 		end
 	end
+	if active then
+		lobbyWeight = 0
+	end
 	if not camera or camera.CameraType ~= Enum.CameraType.Custom or weight <= 0 then
 		pull = 0
 		fadeOwnBody(0)
 		SeeThrough.update(nil, nil, dt)
+		if camera and not active then
+			lobbyShoulder(camera, dt)
+		end
 		return
 	end
 
@@ -678,6 +729,11 @@ function Camera.start()
 		return
 	end
 	started = true
+	UiKeys.onPressed({ LOCK_KEY }, function()
+		return Camera.canLobbyLock() and not Windows.anyOpen()
+	end, function()
+		lobbyLock = not lobbyLock
+	end)
 	-- The first look at the lobby is the same as after a match.
 	task.spawn(function()
 		local character = player.Character or player.CharacterAdded:Wait()

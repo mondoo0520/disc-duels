@@ -45,10 +45,12 @@ end
 local Config = loadModule(Shared.Config, {})
 local QuestDefs = loadModule(Shared.Defs.Quests, { Config = Config })
 local Cosmetics = loadModule(Shared.Defs.Cosmetics, { Config = Config })
+local Seasons = loadModule(Shared.Defs.Seasons, { Config = Config })
 local LongValue = loadModule((Shared :: any).LongValue, {})
 local Profile = loadModule(Services.Profile, {})
 local MatchRules = loadModule(Services.MatchRules, {})
 local RewardRules = loadModule(Services.RewardRules, { Config = Config, MatchHooks = {}, MatchRules = MatchRules })
+local SeasonRules = loadModule(Services.SeasonRules, { Seasons = Seasons })
 local QuestRules = loadModule(Services.QuestRules, { Quests = QuestDefs, MatchHooks = {}, Profile = Profile })
 
 local function exists(kind: string, id: string): boolean
@@ -167,6 +169,8 @@ local function newWorld(options: any?): any
 		return nil
 	end
 	world.request = signal()
+	world.seasonRequest = signal()
+	world.passes = {} -- [UserId] = { [product key] = true }
 
 	local root = Instance.new("Folder")
 	local matches = Instance.new("Folder")
@@ -180,8 +184,16 @@ local function newWorld(options: any?): any
 			Shared = {
 				Config = { Name = "Config" },
 				LongValue = { Name = "LongValue" },
-				Defs = { Quests = { Name = "Quests" }, Cosmetics = { Name = "Cosmetics" } },
-				Remotes = { QuestRequest = { OnServerEvent = world.request } },
+				Defs = { Quests = { Name = "Quests" }, Cosmetics = { Name = "Cosmetics" }, Seasons = { Name = "Seasons" } },
+				Remotes = {
+					QuestRequest = { OnServerEvent = world.request },
+					SeasonRequest = { OnServerEvent = world.seasonRequest },
+					SeasonResult = {
+						FireClient = function(_, _player: any, answer: any)
+							world.seasonAnswer = answer
+						end,
+					},
+				},
 			},
 		},
 		RunService = {
@@ -234,6 +246,8 @@ local function newWorld(options: any?): any
 		MatchRules = MatchRules,
 		RewardRules = RewardRules,
 		QuestRules = QuestRules,
+		Seasons = Seasons,
+		SeasonRules = SeasonRules,
 		-- The real module on the folder that stands for the player's children.
 		LongValue = {
 			set = function(player: any, name: string, text: string)
@@ -265,6 +279,10 @@ local function newWorld(options: any?): any
 	end
 	local passListeners: { any } = {}
 	stubs.ProductService = {
+		owns = function(player: any, key: string): boolean
+			local owned = world.passes[player.UserId]
+			return owned ~= nil and owned[key] == true
+		end,
 		onPassesChanged = function(fn: any)
 			table.insert(passListeners, fn)
 		end,
@@ -277,6 +295,8 @@ local function newWorld(options: any?): any
 	stubs.DataService = loadModule(Services.DataService, stubs, globals)
 	stubs.RewardService = loadModule(Services.RewardService, stubs, globals)
 	stubs.QuestService = loadModule(Services.QuestService, stubs, globals)
+	stubs.SeasonService = loadModule(Services.SeasonService, stubs, globals)
+	world.seasons = stubs.SeasonService
 	world.data, world.rewards, world.hooks = stubs.DataService, stubs.RewardService, stubs.MatchHooks
 
 	function world.newPlayer(id: number): any
@@ -349,6 +369,7 @@ local function newWorld(options: any?): any
 
 	world.rewards.start()
 	stubs.QuestService.start()
+	stubs.SeasonService.start()
 	if not o.idle then
 		world.data.start(if o.dataStoreService then nil else world.store)
 	end
@@ -550,7 +571,7 @@ end
 
 do
 	local new = Profile.fromStored(nil, 1234, exists)
-	check("new: numbers", new.coins == 0 and new.xp == 0 and new.version == 1 and new.wins == 0 and new.streak == 0)
+	check("new: numbers", new.coins == 0 and new.xp == 0 and new.version == Profile.VERSION and new.wins == 0 and new.streak == 0)
 	check(
 		"new: default cosmetics",
 		new.equip.Disc == "disc_default" and new.equip.Trail == "trail_default" and new.equip.KO == "ko_default"
@@ -598,9 +619,9 @@ do
 		"broken stats and settings",
 		broken.stats.parries == 0 and broken.settings.Shake == 0.5 and broken.settings.Bad == nil and broken.settings.Nan == nil
 	)
-	equal("a table without anything", Profile.fromStored({}, 1, exists).version, 1)
+	equal("a table without anything", Profile.fromStored({}, 1, exists).version, Profile.VERSION)
 	check("not a table is refused", Profile.fromStored("x", 1, exists) == nil)
-	check("a newer version is refused", Profile.fromStored({ version = 2 }, 1, exists) == nil)
+	check("a newer version is refused", Profile.fromStored({ version = Profile.VERSION + 1 }, 1, exists) == nil)
 
 	local receipts = {}
 	for i = 1, 55 do
@@ -908,7 +929,7 @@ end
 
 do -- data this server must not touch
 	local world = newWorld()
-	world.store.put("p_7", { data = { version = 2, coins = 5, gems = 3 } })
+	world.store.put("p_7", { data = { version = Profile.VERSION + 1, coins = 5, gems = 3 } })
 	world.store.put("p_8", { nonsense = true })
 	local a, b = world.store.values.p_7, world.store.values.p_8
 	local newer, odd = world.join(7), world.join(8)
@@ -1592,6 +1613,261 @@ do
 	check("3 minute matches: 35 to 65 hours", fast >= 35 and fast <= 65, fast)
 	check("4 minute matches: 35 to 65 hours", slow >= 35 and slow <= 65, slow)
 	;(result :: any).hours = { fast, slow }
+end
+
+-- Battle pass ------------------------------------------------------------------
+
+local S = Config.Season
+local SEASON = Seasons.LIST[1]
+local LAST = S.Levels
+
+do -- the arithmetic
+	equal("level 0 at the start", (Seasons.levelOf(0)), 0)
+	equal("just below level 1", (Seasons.levelOf(Seasons.need(1) - 1)), 0)
+	local ok = true
+	for level = 1, LAST do
+		local at, inLevel = Seasons.levelOf(Seasons.xpFor(level))
+		ok = ok and at == level and inLevel == 0 and (Seasons.levelOf(Seasons.xpFor(level) - 1)) == level - 1
+	end
+	check("every level begins where xpFor says", ok)
+	local level, inLevel, need = Seasons.levelOf(Seasons.xpFor(LAST) + S.EndlessNeed + 7)
+	check("after the last level", level == LAST and inLevel == 7 and need == S.EndlessNeed)
+	equal("endless rewards earned", Seasons.endlessOf(Seasons.xpFor(LAST) + 2 * S.EndlessNeed), 2)
+	equal("none before the last level", Seasons.endlessOf(Seasons.xpFor(LAST) - 1), 0)
+	check(
+		"time",
+		Seasons.shown(SEASON.startsAt - 1) == nil
+			and Seasons.shown(SEASON.startsAt) == SEASON
+			and Seasons.isLive(SEASON, SEASON.endsAt - 1)
+			and not Seasons.isLive(SEASON, SEASON.endsAt)
+	)
+	for index, season in Seasons.LIST do
+		check("season is in order " .. season.id, season.endsAt > season.startsAt and (index == 1 or season.startsAt >= Seasons.LIST[index - 1].endsAt))
+	end
+	local function rows(...: string): string
+		local owned = { ... }
+		local open = Seasons.rows(SEASON, function(key)
+			return table.find(owned, key) ~= nil
+		end)
+		return `{open.free} {open.star} {open.galaxy}`
+	end
+	equal("rows: nothing bought", rows(), "true false false")
+	equal("rows: star", rows("S1Star"), "true true false")
+	equal("rows: galaxy opens star too", rows("S1Galaxy"), "true true true")
+	equal("rows: star and upgrade", rows("S1Star", "S1Upgrade"), "true true true")
+	equal("rows: the upgrade alone does nothing", rows("S1Upgrade"), "true false false")
+	local complete, paid = true, 0
+	for _, row in Seasons.ROWS do
+		for at = 1, LAST do
+			local reward = Seasons.reward(SEASON, row, at)
+			complete = complete and ((reward.coins or 0) > 0) ~= (reward.id ~= nil)
+			paid += reward.coins or 0
+		end
+	end
+	check("every cell holds coins or a cosmetic", complete)
+	equal("coins of a whole season", paid, 900 + 1740 + 2790)
+	for _, row in Seasons.ROWS do
+		equal("the last level is the main disc: " .. row, Seasons.reward(SEASON, row, LAST).kind, "Disc")
+	end
+	for _, bad in { { "free", 0 }, { "free", LAST + 1 }, { "nope", 1 }, { "free", 1.5 }, { "free", "1" }, { 5, 1 }, { nil, nil } } :: { any } do
+		local draft = Profile.default()
+		draft.seasons["1"] = { xp = 1e6, claimed = {}, endless = 0 }
+		local haul = SeasonRules.newHaul()
+		local all = { free = true, star = true, galaxy = true }
+		check("a bad request takes nothing", not SeasonRules.claim(draft, SEASON, all, bad[1], bad[2], haul) and haul.coins == 0)
+	end
+end
+
+do -- saved data of the published game (version 1) goes through the new server and back
+	local old = {
+		version = 1,
+		coins = 1234,
+		xp = 900,
+		wins = 12,
+		losses = 7,
+		matches = 19,
+		streak = 2,
+		bestStreak = 5,
+		owned = { disc_button = true, ko_confetti = true },
+		equip = { Disc = "disc_button", Trail = "trail_limited", KO = "ko_confetti" },
+		quests = { starter = { starter_win = { progress = 1, claimed = true } }, daily = { day = 20455, list = {} } },
+		botDay = { day = 20455, matches = 3 },
+		receipts = { "r1", "r2" },
+		stats = { parries = 44, bounceHits = 5, roundWins = 60 },
+		settings = { Shake = 0.5 },
+		onboarding = { tutorial = true },
+		firstSeen = 100,
+		lastSeen = 200,
+	}
+	local world = newWorld({ now = SEASON.startsAt + DAY })
+	world.store.put("p_7", { data = old })
+	local player = world.join(7)
+	world.leave(player)
+	local stored = world.store.peek("p_7").data
+	equal("migrated to the new version", stored.version, Profile.VERSION)
+	check("with an empty battle pass", type(stored.seasons) == "table" and next(stored.seasons) == nil)
+	for key, value in old do
+		if key ~= "version" and key ~= "lastSeen" and key ~= "quests" then
+			local same = true
+			if type(value) == "table" then
+				for name, part in value do
+					same = same and stored[key][name] == part
+				end
+			else
+				same = stored[key] == value
+			end
+			check("kept: " .. key, same, HttpService:JSONEncode(stored[key]))
+		end
+	end
+	check("kept: finished missions", stored.quests.starter.starter_win.claimed == true)
+	noErrors("migration", world)
+end
+
+local function seasonWorld(options: any?): (any, any)
+	local o = options or {}
+	local world = newWorld({ now = o.now or SEASON.startsAt + DAY })
+	world.passes[7] = o.passes or {}
+	local player = world.join(7)
+	if o.xp then
+		world.set(player, { seasons = { ["1"] = { xp = o.xp, claimed = {}, endless = 0 } } })
+	end
+	return world, player
+end
+local function ask(world: any, player: any, ...: any): any
+	world.advance(0.35)
+	world.seasonAnswer = nil
+	world.seasonRequest.fire(player, ...)
+	return world.seasonAnswer
+end
+local function shownTo(player: any): any
+	return HttpService:JSONDecode(LongValue.get(player.folder, "Season") :: string)
+end
+
+do -- experience comes in
+	local world, player = seasonWorld()
+	local rewards = finish(world, { participants = { { id = 7 }, { id = 9 } }, winner = 1, scores = { 5, 2 } })
+	equal("a won match", rewards[7].season.gain, S.XpPlayed + S.XpWin + 5 * S.XpRoundWin)
+	equal("is saved", world.data.get(player).seasons["1"].xp, 60)
+	equal("and shown", shownTo(player).xp, 60)
+	local bot = finish(world, { participants = { { id = 7 }, { id = -1, isBot = true } }, isBotMatch = true, winner = 2, scores = { 1, 5 } })
+	equal("a lost bot match pays half", bot[7].season.gain, (S.XpPlayed + S.XpRoundWin) / 2)
+	local before = world.data.get(player).seasons["1"].xp
+	finish(world, { participants = { { id = 7 }, { id = 9 } }, cancelled = true, winner = 0 })
+	finish(world, { participants = { { id = 7, gone = true }, { id = 9 } }, winner = 2 })
+	equal("nothing for a cancelled match or for leaving", world.data.get(player).seasons["1"].xp, before)
+	world.claim(player, "starter_match")
+	equal("a claimed mission", world.data.get(player).seasons["1"].xp, before + S.XpQuest)
+	world.claim(player, "starter_match")
+	equal("only once", world.data.get(player).seasons["1"].xp, before + S.XpQuest)
+	noErrors("season experience", world)
+end
+
+do -- taking rewards
+	local world, player = seasonWorld({ xp = Seasons.xpFor(5) })
+	local coins = player:GetAttribute("Coins")
+	local answer = ask(world, player, "Claim", "free", 1)
+	check("free level 1", answer.ok and answer.coins == S.Coins.free and player:GetAttribute("Coins") == coins + S.Coins.free)
+	answer = ask(world, player, "Claim", "free", 1)
+	check("not twice", not answer.ok and player:GetAttribute("Coins") == coins + S.Coins.free)
+	check("not a closed row", not ask(world, player, "Claim", "star", 1).ok)
+	check("not a level ahead", not ask(world, player, "Claim", "free", 6).ok)
+	check("no nonsense", not ask(world, player, "Claim", "free", 0 / 0).ok and not ask(world, player, "Steal", "free", 2).ok)
+	answer = ask(world, player, "Claim", "free", 5)
+	check("a cosmetic", answer.ok and answer.items[1] == "disc_s1_snow" and world.data.get(player).owned.disc_s1_snow == true)
+	world.seasonAnswer = nil
+	world.seasonRequest.fire(player, "ClaimAll")
+	check("too fast: no answer", world.seasonAnswer == nil)
+	answer = ask(world, player, "ClaimAll")
+	check("the rest of the free row", answer.ok and answer.coins == 3 * S.Coins.free, answer.coins)
+	check("nothing is left", not ask(world, player, "ClaimAll").ok)
+
+	-- Bought late: everything up to the level at once.
+	world.passes[7] = { S1Star = true }
+	world.passesChanged(player)
+	check("the open row is shown", shownTo(player).rows.star == true and shownTo(player).rows.galaxy == false)
+	answer = ask(world, player, "ClaimAll")
+	check(
+		"the star row after the fact",
+		answer.coins == 3 * S.Coins.star + S.BigFactor * S.Coins.star and #answer.items == 1 and answer.items[1] == "disc_s1_star",
+		answer.coins
+	)
+	world.passes[7] = { S1Star = true, S1Upgrade = true }
+	answer = ask(world, player, "ClaimAll")
+	check("then the galaxy row", #answer.items == 1 and answer.items[1] == "trail_s1_milky")
+
+	-- Out and in again: nothing comes back.
+	world.leave(player)
+	world.advance(5)
+	local again = world.join(7)
+	equal("claimed rewards are remembered", #shownTo(again).claimed, 15)
+	check("also after a new visit", not ask(world, again, "ClaimAll").ok)
+	noErrors("season claims", world)
+end
+
+do -- coins are paid as written, whatever passes multiply
+	local world, player = seasonWorld({ xp = Seasons.xpFor(1) })
+	world.rewards.setMultiplier("Test", function()
+		return 2
+	end)
+	local before = player:GetAttribute("Coins")
+	ask(world, player, "ClaimAll")
+	equal("no multiplier", player:GetAttribute("Coins") - before, S.Coins.free)
+end
+
+do -- the whole season and the endless part
+	local world, player = seasonWorld({ xp = Seasons.xpFor(LAST) + 2 * S.EndlessNeed + 3, passes = { S1Galaxy = true } })
+	local state = world.data.get(player).seasons["1"]
+	equal("rewards waiting", Seasons.waiting(state, { free = true, star = true, galaxy = true }), 3 * LAST + 2)
+	local answer = ask(world, player, "ClaimEndless")
+	check("endless", answer.ok and answer.coins == 2 * S.EndlessCoins)
+	check("endless once", not ask(world, player, "ClaimEndless").ok)
+	answer = ask(world, player, "ClaimAll")
+	check("everything", answer.coins == 900 + 1740 + 2790 and #answer.items == 11, answer.coins)
+	local owned = world.data.get(player).owned
+	check("three main discs", owned.disc_s1_aurora1 and owned.disc_s1_aurora2 and owned.disc_s1_aurora3)
+	check("the view fits", #HttpService:JSONEncode(world.data.get(player)) < 20000)
+	noErrors("season end", world)
+end
+
+do -- after the season
+	local world, player = seasonWorld({ xp = Seasons.xpFor(2), now = SEASON.endsAt - 30 })
+	check("live", shownTo(player).live == true)
+	world.advance(60)
+	check("over while playing", shownTo(player).live == false)
+	local rewards = finish(world, { participants = { { id = 7 }, { id = 9 } } })
+	check("no more experience", rewards[7].season == nil and world.data.get(player).seasons["1"].xp == Seasons.xpFor(2))
+	check("rewards can still be taken", ask(world, player, "Claim", "free", 1).ok)
+	-- The next season begins: what is left goes to its owner.
+	local nextSeason = table.clone(SEASON)
+	nextSeason.id, nextSeason.startsAt, nextSeason.endsAt = 2, SEASON.endsAt + DAY, SEASON.endsAt + 30 * DAY
+	table.insert(Seasons.LIST, nextSeason)
+	local before = player:GetAttribute("Coins")
+	world.advance(DAY + 60)
+	equal("old rewards come by themselves", player:GetAttribute("Coins") - before, S.Coins.free)
+	check("the new season starts at 0", shownTo(player).id == 2 and shownTo(player).xp == 0)
+	table.remove(Seasons.LIST)
+	noErrors("next season", world)
+end
+
+do -- how long 30 levels take (the numbers of docs/CONTRACT.md 25.7)
+	local function days(matches: number, bot: boolean): number
+		local rng, xp, day = Random.new(3), 4 * S.XpQuest, 0
+		while xp < Seasons.xpFor(LAST) do
+			day += 1
+			xp += 3 * S.XpQuest
+			for _ = 1, matches do
+				local won = rng:NextNumber() < 0.5
+				local gain = S.XpPlayed + (if won then S.XpWin else 0) + (if won then 5 else rng:NextInteger(0, 4)) * S.XpRoundWin
+				xp += if bot then math.floor(gain * Config.Reward.BotFactor) else gain
+			end
+		end
+		return day
+	end
+	local five, eight, bots = days(5, false), days(8, false), days(5, true)
+	local length = (SEASON.endsAt - SEASON.startsAt) / DAY
+	check(`info: 20 minutes a day {five} days, 30 minutes {eight}, 20 minutes of bots {bots}, season {math.floor(length)}`, true)
+	check("a casual player can finish", bots < length * 0.75 and five < bots and eight < five, bots)
+	;(result :: any).season = { five, eight, bots }
 end
 
 return result

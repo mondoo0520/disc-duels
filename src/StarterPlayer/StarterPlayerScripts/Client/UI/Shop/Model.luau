@@ -21,14 +21,14 @@ export type View = {
 export type Action = {
 	text: string,
 	style: string,
-	act: string?, -- "Buy", "Equip" or "Products" (opens the pass window)
+	act: string?, -- "Buy", "Equip", "Products" (opens the bundle window) or "BattlePass"
 	coin: boolean, -- coin icon in front of the text
 	note: string, -- line above the button
 	short: boolean, -- not enough coins
 }
 
 local PASS_NOTE = { Vip = "VIP 전용", LimitedBundle = "한정 묶음" }
-local SOURCE_ORDER = { Default = 0, Coins = 1, Level = 2, Pass = 3 }
+local SOURCE_ORDER = { Default = 0, Coins = 1, Level = 2, Season = 3, Pass = 4 }
 
 local Model = {}
 
@@ -101,8 +101,10 @@ function Model.card(item: any, view: View): (string, any)
 		return "Owned", nil
 	elseif item.source == "Level" then
 		return "Note", `레벨 {item.level} 보상`
+	elseif item.source == "Season" then
+		return "Note", "배틀 패스"
 	elseif item.source == "Pass" then
-		return "Note", (PASS_NOTE :: any)[item.pass] or "패스 전용"
+		return "Note", (PASS_NOTE :: any)[item.pass] or "번들 전용"
 	end
 	return "Price", item.price
 end
@@ -120,9 +122,14 @@ function Model.action(item: any, view: View, locked: boolean): Action
 	elseif item.source == "Level" then
 		result.text = `레벨 {item.level}에 열림`
 		result.note = `지금 레벨 {view.level}`
+	elseif item.source == "Season" then
+		result.text = "배틀 패스 보기"
+		result.note = `시즌 {item.season} 배틀 패스 보상`
+		result.act = "BattlePass"
+		result.style = "Second"
 	elseif item.source == "Pass" then
 		local product = Products.get(item.pass)
-		result.text = "패스 보기"
+		result.text = "번들 보기"
 		result.note = if product then `{product.name}에 들어 있어요` else ""
 		result.act = "Products"
 		result.style = "Second"
@@ -192,8 +199,15 @@ function Model.settled(action: string, kind: string?, id: string?, view: View): 
 	return true
 end
 
+-- What the bundle window sells. Rows of the battle pass have their own window.
 function Model.products(kind: string): { any }
-	return Products.list(kind)
+	local out = {}
+	for _, product in Products.list(kind) do
+		if not product.season then
+			table.insert(out, product)
+		end
+	end
+	return out
 end
 
 function Model.productName(key: any): string?

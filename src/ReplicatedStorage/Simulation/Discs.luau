@@ -55,7 +55,7 @@ Discs.Actions = {
 	{
 		Name = "ParryAction",
 		Type = Enum.InputActionType.Bool,
-		Keys = { Enum.KeyCode.F, Enum.KeyCode.MouseRightButton, Enum.KeyCode.ButtonL2 },
+		Keys = { Enum.KeyCode.MouseRightButton, Enum.KeyCode.F, Enum.KeyCode.ButtonL2 },
 		Scriptable = { "TouchBinding" },
 	},
 }

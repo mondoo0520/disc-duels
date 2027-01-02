@@ -12,6 +12,7 @@ export type Reward = {
 	total: number,
 	doubled: boolean,
 	xp: { gain: number, level: number, inLevel: number, toNext: number },
+	season: { gain: number, level: number, inLevel: number, toNext: number }?, -- battle pass, nil between seasons
 }
 
 export type Payload = {
@@ -22,6 +23,7 @@ export type Payload = {
 	total: number,
 	doubled: boolean,
 	xp: { gain: number, level: number, inLevel: number, toNext: number },
+	season: { gain: number, level: number, inLevel: number, toNext: number }?,
 }
 
 export type Knockout = {
@@ -209,6 +211,7 @@ function MatchRules.payload(
 		total = reward.total,
 		doubled = reward.doubled,
 		xp = reward.xp,
+		season = reward.season,
 	}
 end
 

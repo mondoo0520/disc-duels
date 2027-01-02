@@ -402,6 +402,43 @@ do
 	w.space:Destroy()
 end
 
+-- Camera lock in the lobby (contract 24.2): the body follows the view, and the dash key does nothing there.
+do
+	local w = liveWorld()
+	w.match:SetAttribute("Slot1", 0)
+	w.input.AimAction = Vector3.new(1, -0.4, 0).Unit
+	w.run(2 * STEP)
+	check("lobby: free body", w.humanoid.AutoRotate and w.root.CFrame.LookVector.X < 0.5, w.root.CFrame.LookVector)
+	w.input.FaceAction = true
+	w.run(2 * STEP)
+	check("lobby lock: the body faces the view", w.root.CFrame.LookVector.X > 0.999 and not w.humanoid.AutoRotate)
+	check("lobby lock: lobby speed", w.humanoid.WalkSpeed == Config.LobbyWalkSpeed, w.humanoid.WalkSpeed)
+	w.tap("DashAction")
+	check("lobby: no dash", (w.root:GetAttribute("DashSeq") or 0) == 0)
+	w.input.FaceAction = false
+	w.run(2 * STEP)
+	check("lobby lock off", w.humanoid.AutoRotate)
+	w.space:Destroy()
+end
+
+-- Keys (contract 24.1): the first one is the one the screens name.
+do
+	local keys: { [string]: { Enum.KeyCode } } = {}
+	for _, name in { "Discs", "Movement" } do
+		local source = (ReplicatedStorage :: any).Simulation[name]:Clone()
+		for found, list in string.gmatch(source.Source, 'Name = "(%w+)",%s+Type = [%w%.]+,%s+Keys = {([^}]*)}') do
+			local out = {}
+			for key in string.gmatch(list, "KeyCode%.(%w+)") do
+				table.insert(out, (Enum.KeyCode :: any)[key])
+			end
+			keys[found] = out
+		end
+	end
+	check("parry keys", keys.ParryAction[1] == Enum.KeyCode.MouseRightButton and table.find(keys.ParryAction, Enum.KeyCode.F) ~= nil)
+	check("dash keys", keys.DashAction[1] == Enum.KeyCode.LeftShift and table.find(keys.DashAction, Enum.KeyCode.Q) ~= nil)
+	check("the default shift lock stays off", game:GetService("StarterPlayer").EnableMouseLockOption == false)
+end
+
 -- Sudden death
 do
 	local w = liveWorld()

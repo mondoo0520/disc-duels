@@ -59,6 +59,14 @@ for _, step in Defs.STEPS do
 	check(step.id .. " gamepad text fits one line", (utf8.len(step.pad or "") or 99) <= 26, utf8.len(step.pad or ""))
 end
 
+check("the window before the steps is its own state", Defs.INTRO < 0)
+check("four controls", #Defs.GUIDE == 4, #Defs.GUIDE)
+for _, entry in Defs.GUIDE do
+	for _, device in { "mouse", "touch", "pad" } do
+		check(`{entry.name} for {device}`, #entry[device] > 0 and (utf8.len(entry[device]) or 99) <= 24, entry[device])
+	end
+end
+
 -- The service, without the modules that need a running game.
 local source = ServerScriptService.Server.Services.TutorialService
 local chunk = assert((loadstring :: any)(source.Source, "TutorialService"))

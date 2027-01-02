@@ -192,7 +192,7 @@ function Cards.newDiscView(parent: Instance?)
 			for _, piece in DiscPatterns.build(look, DISC_DIAMETER) do
 				local part: Part = piece.part
 				part.Size = piece.size
-				part.Color = piece.color
+				part.Color = DiscPatterns.viewColor(piece.color, piece.material)
 				part.Material = piece.material
 				part.CFrame = piece.offset
 				part.Transparency = 0

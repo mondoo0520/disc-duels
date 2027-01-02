@@ -236,6 +236,27 @@ function DebugService.start()
 			end
 			return data.update(player, profiles.reset)
 		end,
+		-- Battle pass experience, as a match would give it.
+		SeasonXp = function(userId, amount)
+			local player = person(userId)
+			local data, rules = service("DataService"), service("SeasonRules")
+			if not player or not data or not rules or typeof(amount) ~= "number" then
+				return false, "need a userId in the server and an amount"
+			end
+			return data.update(player, function(profile)
+				rules.gain(profile, os.time(), amount)
+			end)
+		end,
+		-- Pretends to own products, to see the paid rows: a list of keys, {} to go back. Studio only, like every op here.
+		PretendOwn = function(userId, keys)
+			local player = person(userId)
+			local products = service("ProductService")
+			if not player or not products or typeof(keys) ~= "table" then
+				return false, "need a userId in the server and a list of keys"
+			end
+			products.pretend(player, keys)
+			return true
+		end,
 		SetLevel = function(userId, level)
 			local player = person(userId)
 			local data, rules = service("DataService"), service("RewardRules")

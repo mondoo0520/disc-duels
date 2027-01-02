@@ -13,6 +13,7 @@ local Simulation = ReplicatedStorage:WaitForChild("Simulation")
 local DiscMath = (require :: any)(Simulation:WaitForChild("DiscMath"))
 local MatchState = (require :: any)(Simulation:WaitForChild("MatchState"))
 local Arena = require(script.Parent.Arena)
+local Camera = require(script.Parent.Camera) :: any
 local Abilities = require(script:WaitForChild("Abilities")) :: any
 local AimPreview = require(script:WaitForChild("AimPreview")) :: any
 
@@ -28,6 +29,7 @@ local started = false
 local bindings: { [string]: InputBinding } = {}
 local lastDirection = Vector3.new(0, 0, -1)
 local warned = false
+local lockSent = false
 local rayArena: Instance? = nil
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Include
@@ -110,7 +112,22 @@ local function getDirection(match: Folder?, slot: number?, root: BasePart?): Vec
 	if match and slot and camera then
 		return Input.aimFromView(camera.CFrame, root.Position + Config.Hand, reachIn(match, slot))
 	end
+	if camera and Camera.isLobbyLocked() then
+		return flatUnit(camera.CFrame.LookVector) or lastDirection
+	end
 	return flatUnit(root.CFrame.LookVector) or lastDirection
+end
+
+-- Tells the simulation that the body follows the view in the lobby.
+local function sendLock()
+	local locked = Camera.isLobbyLocked()
+	if locked == lockSent then
+		return
+	end
+	local binding = Input.getBinding("FaceAction", "LockBinding")
+	if binding and pcall(binding.Fire, binding, locked) then
+		lockSent = locked
+	end
 end
 
 -- Runs right after the Camera controller, so the aim uses the view of this very frame.
@@ -120,6 +137,7 @@ local function step()
 	lastDirection = getDirection(match, slot, root)
 	Abilities.update(match, slot, root)
 	AimPreview.update(match, slot, root, lastDirection)
+	sendLock()
 
 	local target = Input.getBinding("AimAction", "AimBinding")
 	if not target then

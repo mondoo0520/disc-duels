@@ -18,8 +18,15 @@ Movement.Actions = {
 	{
 		Name = "DashAction",
 		Type = Enum.InputActionType.Bool,
-		Keys = { Enum.KeyCode.Q, Enum.KeyCode.ButtonB },
+		Keys = { Enum.KeyCode.LeftShift, Enum.KeyCode.Q, Enum.KeyCode.ButtonB },
 		Scriptable = { "TouchBinding" },
+	},
+	-- On while the camera is locked in the lobby: the body follows the aim there too (contract 24.2).
+	{
+		Name = "FaceAction",
+		Type = Enum.InputActionType.Bool,
+		Keys = {},
+		Scriptable = { "LockBinding" },
 	},
 }
 
@@ -87,7 +94,7 @@ local function applyDash(root: BasePart, canAct: boolean, walkSpeed: number)
 	end
 end
 
--- One step of body control, shared by players and bots. `aim` nil keeps the facing.
+-- One step of body control, shared by players and bots. `aim` nil keeps the facing. `faceAim`: also outside a match.
 function Movement.step(
 	match: Folder?,
 	slot: number?,
@@ -96,7 +103,8 @@ function Movement.step(
 	aim: Vector3?,
 	speedScale: number,
 	wantDash: boolean,
-	dashDir: Vector3?
+	dashDir: Vector3?,
+	faceAim: boolean?
 )
 	local canAct = false
 	local walkSpeed = Config.LobbyWalkSpeed
@@ -107,9 +115,13 @@ function Movement.step(
 	if humanoid.WalkSpeed ~= walkSpeed then
 		humanoid.WalkSpeed = walkSpeed
 	end
-	local autoRotate = match == nil
+	local look = if match == nil and faceAim and aim then DiscMath.flatUnit(aim) else nil
+	local autoRotate = match == nil and look == nil
 	if humanoid.AutoRotate ~= autoRotate then
 		humanoid.AutoRotate = autoRotate
+	end
+	if look then
+		face(root, look)
 	end
 	if match and slot then
 		updateFacing(match, slot, root, aim)
@@ -130,7 +142,8 @@ function Movement.SimulatePlayer(
 	local held = Inputs.read(context, "DashAction") == true
 	local pressed = held and root:GetAttribute("DashWasHeld") ~= true
 	local match, slot = MatchState.findByParticipant(player.UserId)
-	Movement.step(match, slot, humanoid, root, Inputs.readAim(context, root), 1, pressed, nil)
+	local faceAim = Inputs.read(context, "FaceAction") == true
+	Movement.step(match, slot, humanoid, root, Inputs.readAim(context, root), 1, pressed, nil, faceAim)
 	root:SetAttribute("DashWasHeld", held)
 end
 

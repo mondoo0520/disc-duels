@@ -26,9 +26,10 @@ local RESEND = 2 -- a request the server dropped goes out again, MAX_RESEND time
 local MAX_RESEND = 2
 local CONTEXT_NAME = "GameplayContext" -- made by the server, see Simulation
 local ACTIONS = { Disc = "ThrowAction", Parry = "ParryAction", Dash = "DashAction" }
-local MOUSE = {
-	[Enum.KeyCode.MouseLeftButton] = "클릭",
-	[Enum.KeyCode.MouseRightButton] = "오른쪽 클릭",
+local MAIN = { -- the key to learn, named first
+	[Enum.KeyCode.MouseLeftButton] = "좌클릭",
+	[Enum.KeyCode.MouseRightButton] = "우클릭",
+	[Enum.KeyCode.LeftShift] = "Shift",
 }
 local TOUCH = {
 	Disc = "버튼을 누르면 조준, 떼면 던지기",
@@ -160,11 +161,11 @@ local function isGamepadKey(key: Enum.KeyCode): boolean
 	return string.find(key.Name, "^Button") ~= nil or string.find(key.Name, "^DPad") ~= nil
 end
 
--- Keys of an action as text, read from its bindings: "F / 오른쪽 클릭".
+-- Keys of an action as text, read from its bindings: "우클릭 / F".
 local function keysOf(actionName: string, gamepad: boolean): string
 	local context = player:FindFirstChild(CONTEXT_NAME)
 	local action = context and context:FindFirstChild(actionName)
-	local keys, buttons = {}, {}
+	local main, others = {}, {}
 	for _, binding in if action then action:GetChildren() else {} do
 		if not binding:IsA("InputBinding") or binding.KeyCode == Enum.KeyCode.Unknown then
 			continue
@@ -173,14 +174,14 @@ local function keysOf(actionName: string, gamepad: boolean): string
 		if isGamepadKey(key) ~= gamepad then
 			continue
 		end
-		if MOUSE[key] then
-			table.insert(buttons, MOUSE[key])
+		if MAIN[key] then
+			table.insert(main, MAIN[key])
 		else
-			table.insert(keys, Kit.padName(key))
+			table.insert(others, Kit.padName(key))
 		end
 	end
-	table.move(buttons, 1, #buttons, #keys + 1, keys)
-	return if #keys > 0 then table.concat(keys, " / ") else "–"
+	table.move(others, 1, #others, #main + 1, main)
+	return if #main > 0 then table.concat(main, " / ") else "–"
 end
 
 local function drawControls()

@@ -13,8 +13,9 @@ local MatchRules = require(script.Parent.MatchRules)
 local MatchService = require(script.Parent.MatchService)
 local Profile = require(script.Parent.Profile)
 local RewardRules = require(script.Parent.RewardRules)
+local SeasonRules = require(script.Parent.SeasonRules)
 
-export type Reason = "Match" | "Quest" | "LevelUp" | "Purchase" | "Debug"
+export type Reason = "Match" | "Quest" | "LevelUp" | "Season" | "Purchase" | "Debug"
 export type Multiplier = (player: Player, reason: string) -> number
 
 local KEEP_SETTLED = 50 -- matches remembered against paying twice
@@ -180,6 +181,7 @@ local function settle(result: MatchHooks.Result, participant: MatchHooks.ResultP
 	if not outcome then
 		return nil
 	end
+	local season: SeasonRules.Progress? = nil
 	local ok = DataService.update(player, function(draft: Profile.Profile)
 		if participant.gone then
 			countLoss(draft)
@@ -192,6 +194,7 @@ local function settle(result: MatchHooks.Result, participant: MatchHooks.ResultP
 		draft.bestStreak = math.max(draft.bestStreak, outcome.streak)
 		draft.xp = outcome.xp
 		draft.botDay = outcome.botDay
+		season = SeasonRules.gain(draft, os.time(), outcome.seasonGain)
 	end)
 	if not ok then
 		return nil
@@ -201,6 +204,7 @@ local function settle(result: MatchHooks.Result, participant: MatchHooks.ResultP
 	end
 	local granted = RewardService.grant(player, "Match", outcome.base)
 	local reward = RewardRules.reward(outcome, granted)
+	reward.season = season
 	entry[participant.id] = reward
 	if outcome.levelsGained > 0 then
 		RewardService.grant(player, "LevelUp", outcome.levelsGained * Config.Reward.LevelUp, "level_" .. reward.xp.level)

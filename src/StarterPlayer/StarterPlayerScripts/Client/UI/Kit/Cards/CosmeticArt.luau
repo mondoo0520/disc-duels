@@ -182,6 +182,32 @@ function KO.Eclipse(put, colors)
 	star(put, 0.68, 0.32, 0.42, pick(colors, 3))
 end
 
+function KO.Meteors(put, colors)
+	local streaks = { { 0.3, 0.3, 0.34 }, { 0.62, 0.22, 0.28 }, { 0.78, 0.5, 0.36 }, { 0.44, 0.58, 0.42 }, { 0.2, 0.68, 0.24 } }
+	for index, streak in streaks do
+		local x, y, long = streak[1], streak[2], streak[3]
+		put(x, y, long, 0.05, pick(colors, 1), { turn = -52, clear = 0.45 })
+		local dx, dy = math.cos(math.rad(-52)) * long / 2, math.sin(math.rad(-52)) * long / 2
+		star(put, x - dx, y - dy, 0.19, pick(colors, index % 2 + 1))
+	end
+	put(0.5, 0.88, 0.7, 0.16, pick(colors, 3), { ring = 0.14 })
+	star(put, 0.84, 0.16, 0.14, pick(colors, 3))
+	star(put, 0.14, 0.16, 0.12, pick(colors, 3))
+end
+
+function KO.Aurora(put, colors)
+	for index = 0, 8 do
+		local x = 0.12 + index * 0.095
+		local tall = 0.5 + math.sin(index * 1.1) * 0.16
+		put(x, 0.5 - math.sin(index * 0.9) * 0.06, 0.1, tall, pick(colors, index % 2 + 1), { clear = 0.35 })
+		put(x, 0.5 + tall * 0.34, 0.07, tall * 0.3, WHITE, { clear = 0.6 })
+	end
+	put(0.5, 0.86, 0.84, 0.14, pick(colors, 2), { ring = 0.16 })
+	star(put, 0.24, 0.16, 0.18, pick(colors, 3))
+	star(put, 0.72, 0.12, 0.14, pick(colors, 3))
+	star(put, 0.88, 0.3, 0.1, pick(colors, 3))
+end
+
 -- ---------------------------------------------------------------- trails
 
 -- `at` is the share of the way from the tail to the disc, `side` the distance from the path.
@@ -278,6 +304,41 @@ function TRAIL.Eclipse(put, colors)
 		local size = 0.09 + at * 0.11
 		put(x, y, size * 1.4, size * 1.4, pick(colors, 1))
 		put(x, y, size, size, NIGHT)
+	end
+end
+
+function TRAIL.Snowfall(put, colors)
+	for index = 1, 14 do
+		local at = index / 15
+		local x, y = along(at, ((index * 5) % 7 - 3) * 0.045)
+		local size = 0.045 + (index % 3) * 0.02
+		put(x, y + (1 - at) * 0.08, size, size, pick(colors, 1), { clear = 0.45 * (1 - at) })
+	end
+	for index = 1, 3 do
+		local x, y = along(index / 4, if index % 2 == 0 then 0.13 else -0.13)
+		star(put, x, y, 0.13, pick(colors, 1))
+	end
+end
+
+function TRAIL.Curtain(put, colors)
+	for index = 0, 12 do
+		local at = index / 13
+		local x, y = along(at, math.sin(at * math.pi * 2.5) * 0.04)
+		put(x, y - 0.13, 0.06, 0.3, pick(colors, 1), { clear = 0.35 + (1 - at) * 0.4 })
+		put(x + 0.02, y - 0.25, 0.05, 0.22, pick(colors, 2), { clear = 0.45 + (1 - at) * 0.4 })
+	end
+end
+
+function TRAIL.MilkyWay(put, colors)
+	for index = 1, 6 do
+		local at = index / 7
+		local x, y = along(at, 0)
+		put(x, y, 0.28, 0.28, pick(colors, 2), { clear = 0.68 })
+	end
+	for index = 1, 9 do
+		local at = index / 10
+		local x, y = along(at, ((index * 4) % 9 - 4) * 0.036)
+		star(put, x, y, 0.07 + (index % 3) * 0.035, if index % 3 == 0 then WHITE else pick(colors, 1))
 	end
 end
 

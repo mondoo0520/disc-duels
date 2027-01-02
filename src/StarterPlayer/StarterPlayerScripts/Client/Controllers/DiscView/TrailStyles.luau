@@ -380,6 +380,124 @@ function STYLES.Eclipse(look, host, lifetime)
 	end)
 end
 
+-- Snow shaken off the disc: it hangs for a moment and sinks.
+function STYLES.Snowfall(look, host, lifetime)
+	local snow = newEmitter(host, {
+		Texture = CIRCLE,
+		Lifetime = NumberRange.new(lifetime * 1.2, lifetime * 2),
+		Speed = NumberRange.new(1, 5),
+		SpreadAngle = Vector2.new(180, 180),
+		Acceleration = Vector3.new(0, -7, 0),
+		Drag = 1,
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.7, 0.15),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+	})
+	local glints = newEmitter(host, {
+		Texture = SPARKLE,
+		Lifetime = NumberRange.new(lifetime * 0.5, lifetime),
+		Speed = NumberRange.new(2, 6),
+		SpreadAngle = Vector2.new(180, 180),
+		Rotation = NumberRange.new(0, 90),
+		LightEmission = 0.7,
+		Brightness = 2.5,
+	})
+	return decorOf({ snow, glints }, function(color, level)
+		snow.Color = ColorSequence.new(own(look, 1, color), color:Lerp(WHITE, 0.4))
+		snow.Rate = 64 + 14 * level
+		snow.Size = NumberSequence.new(0.7 + 0.1 * level, 0.35)
+		glints.Color = ColorSequence.new(own(look, 1, color))
+		glints.Rate = 14 + 8 * level
+		glints.Size = NumberSequence.new(1.6 + 0.3 * level, 0)
+	end)
+end
+
+-- Two curtains of light that stand over the path, one behind the other.
+function STYLES.Curtain(look, host, lifetime)
+	local function newCurtain(low: number, high: number, clear: number): Trail
+		return newBand(host, Vector3.new(high, 0, 0), Vector3.new(low, 0, 0), {
+			Lifetime = lifetime * 1.5,
+			LightEmission = 0.1, -- more washes the colors out against the sky
+			Brightness = 1.2,
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, clear),
+				NumberSequenceKeypoint.new(0.6, clear + 0.15),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+		})
+	end
+	local near = newCurtain(0.3, 1.5, 0.1)
+	local far = newCurtain(1.1, 2.3, 0.3)
+	local dust = newEmitter(host, {
+		Texture = SPARKLE,
+		Lifetime = NumberRange.new(lifetime, lifetime * 1.6),
+		Speed = NumberRange.new(1, 3),
+		SpreadAngle = Vector2.new(180, 180),
+		Acceleration = Vector3.new(0, 5, 0),
+		LightEmission = 0.8,
+		Brightness = 2,
+	})
+	return decorOf({ near, far, dust }, function(color, level)
+		near.Color = ColorSequence.new(own(look, 1, color), own(look, 2, color))
+		far.Color = ColorSequence.new(own(look, 2, color), own(look, 1, color))
+		local width = NumberSequence.new(0.9 + 0.1 * level, 1.1)
+		near.WidthScale, far.WidthScale = width, width
+		dust.Color = ColorSequence.new(own(look, 1, color), own(look, 2, color))
+		dust.Rate = 18 + 8 * level
+		dust.Size = NumberSequence.new(1.3 + 0.25 * level, 0)
+	end)
+end
+
+-- A band of countless stars with a soft cloud of light in it and one bright thread around it.
+function STYLES.MilkyWay(look, host, lifetime)
+	local thread = newBand(host, Vector3.new(0.12, 1.15, 0), Vector3.new(-0.12, 1.15, 0), {
+		Lifetime = lifetime * 1.5,
+		LightEmission = 0.2,
+		Transparency = NumberSequence.new(0.05, 1),
+	})
+	local cloud = newEmitter(host, {
+		Texture = SMOKE,
+		Lifetime = NumberRange.new(lifetime * 1.2, lifetime * 1.7),
+		Speed = NumberRange.new(0.2, 1),
+		SpreadAngle = Vector2.new(180, 180),
+		Rotation = NumberRange.new(0, 360),
+		RotSpeed = NumberRange.new(-40, 40),
+		LightEmission = 0.1,
+		ZOffset = BEHIND,
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.2),
+			NumberSequenceKeypoint.new(0.6, 0.45),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+	})
+	local stars = newEmitter(host, {
+		Texture = SPARKLE,
+		Lifetime = NumberRange.new(lifetime * 1.2, lifetime * 2.4),
+		Speed = NumberRange.new(0.5, 4),
+		SpreadAngle = Vector2.new(180, 180),
+		Rotation = NumberRange.new(0, 90),
+		Drag = 2,
+		LightEmission = 0.6,
+		Brightness = 2,
+	})
+	return decorOf({ thread, cloud, stars }, function(color, level)
+		thread.Color = ColorSequence.new(own(look, 1, color), own(look, 2, color))
+		thread.WidthScale = NumberSequence.new(1 + 0.2 * level, 0.5)
+		cloud.Color = ColorSequence.new(own(look, 2, color), color)
+		cloud.Rate = 26 + 6 * level
+		cloud.Size = NumberSequence.new(1.8 + 0.25 * level, 3 + 0.4 * level)
+		stars.Color = ColorSequence.new(own(look, 1, color), own(look, 2, color))
+		stars.Rate = 70 + 20 * level
+		stars.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(0.2, 1.1 + 0.2 * level, 0.5),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+	end)
+end
+
 local TrailStyles = {}
 
 function TrailStyles.has(style: any): boolean

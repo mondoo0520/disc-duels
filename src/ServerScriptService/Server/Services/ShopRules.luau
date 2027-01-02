@@ -5,7 +5,7 @@
 export type Item = {
 	id: string,
 	kind: string,
-	source: string, -- Default, Coins, Level or Pass
+	source: string, -- Default, Coins, Level, Pass or Season (taken from the battle pass)
 	price: number?,
 	level: number?,
 	pass: string?,
@@ -22,7 +22,7 @@ ShopRules.KINDS = { "Disc", "Trail", "KO" }
 function ShopRules.owns(item: Item, profile: any, level: number, passes: Passes): boolean
 	if item.source == "Default" then
 		return true
-	elseif item.source == "Coins" then
+	elseif item.source == "Coins" or item.source == "Season" then
 		return profile.owned[item.id] == true
 	elseif item.source == "Level" then
 		return item.level ~= nil and level >= item.level

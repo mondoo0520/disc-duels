@@ -1,5 +1,5 @@
 --!strict
--- Pass window: game passes and coin packs, one press away from the lobby.
+-- Bundle window, "번들" on screen ("패스" there means the battle pass only): game passes and coin packs, one press away from the lobby.
 -- Opened only by the player: the lobby menu or a button in the shop. Closes by itself when a match begins.
 -- Asks the server for the Roblox purchase window and tells how a purchase ended. Everything else is an attribute.
 

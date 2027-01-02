@@ -6,6 +6,7 @@ local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Config = require(ReplicatedStorage.Shared.Config)
 local DataService = require(script.Parent.DataService)
 local MatchHooks = require(script.Parent.MatchHooks)
 local MatchService = require(script.Parent.MatchService)
@@ -16,6 +17,7 @@ local QuestRules = require(script.Parent.QuestRules)
 local RateLimit = require(script.Parent.RateLimit)
 local RewardRules = require(script.Parent.RewardRules)
 local RewardService = require(script.Parent.RewardService)
+local SeasonRules = require(script.Parent.SeasonRules)
 
 local REQUEST_INTERVAL = 0.3
 local DAY_CHECK = 30
@@ -105,6 +107,9 @@ function QuestService.claim(player: Player, id: any): number?
 	local reward: number? = nil
 	local ok = DataService.update(player, function(draft: Profile.Profile)
 		reward = QuestRules.claim(draft.quests, id)
+		if reward then
+			SeasonRules.gain(draft, os.time(), Config.Season.XpQuest)
+		end
 	end)
 	local base = reward
 	if not ok or not base then

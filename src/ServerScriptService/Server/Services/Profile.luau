@@ -9,6 +9,9 @@ export type Quests = {
 	daily: { day: number, list: { DailyQuest } },
 }
 
+-- `claimed` holds keys like "free_3" (Defs.Seasons.key), `endless` counts the rewards taken after the last level.
+export type SeasonState = { xp: number, claimed: { [string]: boolean }, endless: number }
+
 export type Profile = {
 	version: number,
 	coins: number,
@@ -26,6 +29,7 @@ export type Profile = {
 	stats: { [string]: number },
 	settings: { [string]: any }, -- booleans, numbers and strings only
 	onboarding: { [string]: boolean }, -- first-session steps already reported
+	seasons: { [string]: SeasonState }, -- battle pass progress by season id
 	firstSeen: number,
 	lastSeen: number,
 }
@@ -35,7 +39,7 @@ export type Migration = (data: any) -> ()
 
 local Profile = {}
 
-Profile.VERSION = 1
+Profile.VERSION = 2
 Profile.MAX_RECEIPTS = 50
 
 local MAX_NUMBER = 1e12
@@ -43,7 +47,11 @@ local MAX_ID_LENGTH = 64
 local MAX_ENTRIES = 200 -- per free-form table
 
 -- [n] turns version n into n + 1, in place.
-local MIGRATIONS: { [number]: Migration } = {}
+local MIGRATIONS: { [number]: Migration } = {
+	[1] = function(data) -- battle pass
+		data.seasons = {}
+	end,
+}
 
 function Profile.default(): Profile
 	return {
@@ -63,6 +71,7 @@ function Profile.default(): Profile
 		stats = { parries = 0, bounceHits = 0, roundWins = 0 },
 		settings = {},
 		onboarding = {},
+		seasons = {},
 		firstSeen = 0,
 		lastSeen = 0,
 	}
@@ -197,6 +206,15 @@ function Profile.repair(data: any, exists: Exists): Profile
 	end
 	out.settings = pick(data.settings, isSetting)
 	out.onboarding = pick(data.onboarding, isTrue)
+	for id, state in tableOf(data.seasons) do
+		if isId(id) and type(state) == "table" then
+			out.seasons[id] = {
+				xp = count(state.xp),
+				claimed = pick(state.claimed, isTrue),
+				endless = count(state.endless),
+			}
+		end
+	end
 	return out
 end
 

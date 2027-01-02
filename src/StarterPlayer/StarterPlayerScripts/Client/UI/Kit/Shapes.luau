@@ -291,6 +291,25 @@ function DRAW.Target(icon)
 	blob(icon, 0.5, 0.5, 0.24, 0.24)
 end
 
+function DRAW.Lock(icon)
+	blob(icon, 0.5, 0.36, 0.56, 0.66, 0, 0.16)
+	corner(blob(icon, 0.5, 0.68, 0.8, 0.56), 0.2)
+end
+
+function DRAW.Clock(icon)
+	blob(icon, 0.5, 0.5, 0.92, 0.92, 0, 0.13)
+	blob(icon, 0.5, 0.36, 0.11, 0.34)
+	blob(icon, 0.61, 0.5, 0.32, 0.11)
+end
+
+function DRAW.Star(icon) -- a twinkle with a small one beside it
+	blob(icon, 0.44, 0.56, 0.86, 0.2)
+	blob(icon, 0.44, 0.56, 0.2, 0.86)
+	blob(icon, 0.44, 0.56, 0.38, 0.38)
+	blob(icon, 0.84, 0.18, 0.3, 0.09)
+	blob(icon, 0.84, 0.18, 0.09, 0.3)
+end
+
 function DRAW.Down(icon) -- chevron that points at something below
 	blob(icon, 0.31, 0.5, 0.62, 0.24, 40)
 	blob(icon, 0.69, 0.5, 0.62, 0.24, -40)

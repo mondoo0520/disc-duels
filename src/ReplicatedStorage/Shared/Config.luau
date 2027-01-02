@@ -84,6 +84,22 @@ local Config = {
 		QuestCoins = 50,
 	},
 
+	-- Battle pass (contract 25). Names, dates and cosmetics of a season are in Shared.Defs.Seasons.
+	Season = {
+		Levels = 30, -- the number of levels: cosmetics with level 0 there sit on the last one
+		NeedBase = 100, -- experience for level 1 ..
+		NeedStep = 14, -- .. and more for every level after it: 9,090 in all
+		XpPlayed = 20, -- bot matches pay the share of Reward.BotFactor here too
+		XpWin = 20,
+		XpRoundWin = 4,
+		XpQuest = 50, -- per mission that is claimed
+		Coins = { free = 30, star = 60, galaxy = 90 }, -- per level without a cosmetic
+		BigEvery = 5, -- every fifth level pays this much more
+		BigFactor = 2,
+		EndlessNeed = 500, -- after the last level: coins for everybody, again and again
+		EndlessCoins = 50,
+	},
+
 	-- Practice (M3)
 	PracticeRevive = 1.5,
 	PracticeThrowEvery = 4,

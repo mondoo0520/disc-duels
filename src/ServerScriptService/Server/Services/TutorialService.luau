@@ -2,6 +2,7 @@
 -- The first minute of a new player: a practice match of their own that goes through Defs.Tutorial (contract 19.3).
 -- Starts by itself on the first visit, and again from the settings window. Leaving the match is the skip: the
 -- player keeps everything and is not asked again (profile.onboarding.tutorial).
+-- It opens with a window that explains the controls. Nothing happens until the player presses start.
 -- Player attributes: TutorialDone (nil until the data is known), TutorialStep. Match attribute: Tutorial.
 -- Studio: the attribute NoTutorial on ServerStorage keeps it from starting by itself.
 
@@ -136,7 +137,7 @@ local function finish(run: Run)
 	if run.live and run.step < Defs.DONE and player.Character == run.character then
 		save(player)
 		if not run.again then
-			Analytics.custom(player, "TutorialSkip", run.step)
+			Analytics.custom(player, "TutorialSkip", math.max(0, run.step)) -- 0: at the window before the first step
 		end
 	end
 	player:SetAttribute("TutorialStep", 0)
@@ -153,7 +154,7 @@ local function check(run: Run)
 		end
 	elseif phase == "Round" then
 		run.live = true
-		if TutorialService.isStepDone(Defs.STEPS[run.step].id, look(run, folder)) then
+		if run.step ~= Defs.INTRO and TutorialService.isStepDone(Defs.STEPS[run.step].id, look(run, folder)) then
 			enter(run, run.step + 1, folder)
 		end
 	end
@@ -181,7 +182,7 @@ function TutorialService.begin(player: Player, again: boolean): (boolean, string
 		matchName = name,
 		again = again,
 		live = false,
-		step = 0,
+		step = Defs.INTRO,
 		hit = false,
 		parried = false,
 		throwsAt = 0,
@@ -191,8 +192,17 @@ function TutorialService.begin(player: Player, again: boolean): (boolean, string
 		endsAt = nil,
 	}
 	runs[player] = run
-	enter(run, 1, folder)
+	player:SetAttribute("TutorialStep", Defs.INTRO)
 	return true
+end
+
+-- The start button of the window.
+local function leaveIntro(player: Player)
+	local run = runs[player]
+	local folder = if run then workspace.Matches:FindFirstChild(run.matchName) else nil
+	if run and folder and run.step == Defs.INTRO and folder:GetAttribute("Phase") == "Round" then
+		enter(run, 1, folder)
+	end
 end
 
 -- True once the device has loaded the game. An ad may have been shown before.
@@ -259,8 +269,10 @@ function TutorialService.start()
 		end
 	end)
 	DataService.onLoaded(onLoaded)
-	ReplicatedStorage.Shared.Remotes.TutorialRequest.OnServerEvent:Connect(function(player: Player)
-		if requestLimit.allow(player, os.clock()) and not MatchService.isInMatch(player) then
+	ReplicatedStorage.Shared.Remotes.TutorialRequest.OnServerEvent:Connect(function(player: Player, action: any)
+		if action == "Begin" then
+			leaveIntro(player)
+		elseif requestLimit.allow(player, os.clock()) and not MatchService.isInMatch(player) then
 			TutorialService.begin(player, true)
 		end
 	end)

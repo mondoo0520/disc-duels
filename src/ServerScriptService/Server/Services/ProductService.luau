@@ -7,8 +7,10 @@
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Products = require(ReplicatedStorage.Shared.Defs.Products)
+local Seasons = require(ReplicatedStorage.Shared.Defs.Seasons)
 local DataService = require(script.Parent.DataService) :: any
 local RewardService = require(script.Parent.RewardService) :: any
 
@@ -100,6 +102,22 @@ function ProductService.passes(player: Player): { [string]: boolean }
 	return passes[player] or {}
 end
 
+-- Studio only (DebugService): replaces what the player owns.
+function ProductService.pretend(player: Player, keys: { string })
+	if not RunService:IsStudio() then
+		return
+	end
+	local owned: { [string]: boolean } = {}
+	for _, key in keys do
+		owned[key] = true
+	end
+	passes[player] = owned
+	for _, product in Products.list("Pass") do
+		player:SetAttribute("Pass" .. product.key, owned[product.key] == true)
+	end
+	notify(passListeners, player)
+end
+
 -- Called when a player turns out to own a pass, on join or right after buying it.
 function ProductService.onPassesChanged(fn: (player: Player) -> ())
 	table.insert(passListeners, fn)
@@ -115,6 +133,23 @@ local function isStored(player: Player): boolean
 	return DataService.get(player) ~= nil and player:GetAttribute("DataReady") == true
 end
 
+-- A row of the battle pass is sold while its season runs, and never to somebody it would bring nothing.
+local function judgeRow(player: Player, product: any): (boolean, string?)
+	local season = Seasons.get(product.season)
+	if not season or not Seasons.isLive(season, os.time()) then
+		return false, "NotForSale"
+	end
+	local rows = Seasons.rows(season, function(key: string): boolean
+		return ProductService.owns(player, key)
+	end)
+	if rows.galaxy or (product.key == season.products.star and rows.star) then
+		return false, "Owned"
+	elseif product.key == season.products.upgrade and not rows.star then
+		return false, "NotForSale"
+	end
+	return true
+end
+
 -- Opens the Roblox purchase window. Call this only for a request the player made by pressing a button.
 function ProductService.prompt(player: Player, key: any): (boolean, string?)
 	local product = Products.get(key)
@@ -127,6 +162,12 @@ function ProductService.prompt(player: Player, key: any): (boolean, string?)
 	if product.kind == "Pass" then
 		if ProductService.owns(player, product.key) then
 			return false, "Owned"
+		end
+		if product.season then
+			local ok, reason = judgeRow(player, product)
+			if not ok then
+				return false, reason
+			end
 		end
 	elseif not isStored(player) then
 		return false, "NotReady" -- never take Robux for coins that could not be saved

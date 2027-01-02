@@ -175,6 +175,58 @@ function PATTERNS.Eclipse(look, add, material)
 	add.dot(0.16, 0.49, 35, 0.24, WHITE, NEON)
 end
 
+-- Six arms with a dot between every second pair.
+function PATTERNS.Snowflake(look, add, material)
+	local snow = look.accent or WHITE
+	add.puck(BODY, 0.28, look.body, material)
+	for index = 0, 2 do
+		add.strip(0.7, 0.07, 0.35, index * 60, 0, snow, material)
+		add.dot(0.1, 0.35, 30 + index * 120, 0.24, snow, material)
+	end
+	add.puck(0.2, 0.41, snow, NEON)
+end
+
+-- A star drawn with five lines.
+function PATTERNS.Pentagram(look, add, material)
+	local line = look.accent or WHITE
+	add.puck(BODY, 0.28, look.body, material)
+	for index = 0, 4 do
+		add.strip(0.63, 0.075, 0.34 + index * 0.012, index * 72, 0.102, line, NEON)
+	end
+	add.puck(0.18, 0.44, line, NEON)
+end
+
+-- Cut ice: three broad bars of glass with bright edges between them.
+function PATTERNS.Crystal(look, add, material)
+	add.puck(BODY, 0.24, look.detail or DARK)
+	for index = 0, 2 do
+		add.strip(0.72, 0.2, 0.34, index * 60, 0, look.body, material)
+		add.strip(0.6, 0.035, 0.29, 30 + index * 60, 0, look.accent or WHITE, NEON)
+	end
+	add.puck(0.22, 0.42, look.accent or WHITE, NEON)
+end
+
+-- Curtains of light over a night sky: bars of uneven length that go from green to violet. `grade` 1 is painted,
+-- 2 glows, 3 has more of them, stars, and burns all around.
+function PATTERNS.Aurora(look, add, material)
+	local grade = look.grade or 1
+	local glow = if grade > 1 then NEON else material
+	local green, violet = look.accent or WHITE, look.detail or WHITE
+	local bars = if grade > 2 then { 0.3, 0.5, 0.4, 0.54, 0.34 } elseif grade > 1 then { 0.44, 0.66, 0.54, 0.4 } else { 0.5, 0.68, 0.44 }
+	local reach = if grade > 2 then 0.21 elseif grade > 1 then 0.2 else 0.17
+	if grade > 2 then
+		add.puck(BODY, 0.24, violet:Lerp(WHITE, 0.15), NEON)
+	end
+	add.puck(if grade > 2 then 0.67 else BODY, 0.29, look.body, material)
+	for index, length in bars do
+		local at = (index - 1) / (#bars - 1)
+		add.strip(length, if grade > 1 then 0.07 else 0.09, 0.36 + index * 0.012, 90, (at * 2 - 1) * reach, green:Lerp(violet, at), glow)
+	end
+	if grade > 1 then
+		add.dot(0.06, 0.34, if grade > 2 then 49 else 54, if grade > 2 then 0.3 else 0.34, WHITE, NEON)
+	end
+end
+
 local DiscPatterns = {}
 
 -- Invisible until the caller sets Transparency.
@@ -197,6 +249,11 @@ local function materialOf(name: any): Enum.Material
 		return (Enum.Material :: any)[name]
 	end)
 	return if ok and material then material else Enum.Material.SmoothPlastic
+end
+
+-- Color for a ViewportFrame: neon burns out to white there, so it is given less to look as it does in the arena.
+function DiscPatterns.viewColor(color: Color3, material: Enum.Material): Color3
+	return if material == NEON then color:Lerp(Color3.new(), 0.34) else color
 end
 
 function DiscPatterns.has(pattern: any): boolean

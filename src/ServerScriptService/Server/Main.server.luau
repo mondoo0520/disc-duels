@@ -33,7 +33,7 @@ MatchService.start()
 
 -- Coins, quests, shop, products, leaderboards (M4) and saved settings (M5). Listeners first, saved data last: by the time the
 -- first profile is loaded every service is already listening.
-for _, name in { "RewardService", "QuestService", "ProductService", "ShopService", "LeaderboardService", "SettingsService", "TutorialService", "DataService" } do
+for _, name in { "RewardService", "QuestService", "ProductService", "ShopService", "SeasonService", "LeaderboardService", "SettingsService", "TutorialService", "DataService" } do
 	startOptional(name)
 end
 

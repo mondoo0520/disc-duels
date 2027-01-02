@@ -45,6 +45,7 @@ end
 local Config = load(Shared.Config)
 local Cosmetics = load(Shared.Defs.Cosmetics)
 local Products = load(Shared.Defs.Products)
+local Seasons = load(Shared.Defs.Seasons)
 local DiscPatterns = load(Client.Controllers.DiscView.DiscPatterns)
 local TrailStyles = load(Client.Controllers.DiscView.TrailStyles)
 local KoStyles = load(Client.Controllers.Effects.KoStyles)
@@ -75,6 +76,7 @@ section("Catalog", function()
 			check(id .. " has one way to get it", (item.price ~= nil) == (item.source == "Coins")
 				and (item.level ~= nil) == (item.source == "Level")
 				and (item.pass ~= nil) == (item.source == "Pass")
+				and (item.season ~= nil) == (item.source == "Season")
 				and (item.rarity == "Default") == (item.source == "Default"))
 			add(item.source)
 			add(kind .. (if item.source == "Pass" then " pass" elseif item.source == "Default" then " default" else ""))
@@ -94,14 +96,37 @@ section("Catalog", function()
 			end
 		end
 	end
+	-- Every battle pass cosmetic sits in its season exactly once, and nothing else does.
+	local placed: { [string]: number } = {}
+	for _, season in Seasons.LIST do
+		for _, row in Seasons.ROWS do
+			for _, reward in season.items[row] do
+				placed[reward.id] = (placed[reward.id] or 0) + 1
+				local item = Cosmetics.exists(reward.kind, reward.id) and Cosmetics.get(reward.kind, reward.id)
+				check(reward.id .. " is a cosmetic of that season", item and item.source == "Season" and item.season == season.id)
+			end
+		end
+		for _, key in season.products do
+			local product = Products.get(key)
+			check(key .. " is a pass of that season", product and product.kind == "Pass" and product.season == season.id)
+		end
+	end
+	for _, kind in KINDS do
+		for _, item in Cosmetics.list(kind) do
+			if item.source == "Season" then
+				equal(item.id .. " can be earned once", placed[item.id], 1)
+			end
+		end
+	end
 	for key, want in {
 		Default = 3,
 		Coins = 20,
 		Level = 4,
 		Pass = 4,
-		Disc = 12,
-		Trail = 6,
-		KO = 6,
+		Season = 11,
+		Disc = 18,
+		Trail = 9,
+		KO = 8,
 		["Disc pass"] = 1,
 		["Trail pass"] = 2,
 		["KO pass"] = 1,
@@ -150,7 +175,7 @@ section("Catalog lookup", function()
 end)
 
 section("Coin packs", function()
-	equal("six products", #Products.list(), 6)
+	equal("nine products, three of them battle pass rows", #Products.list(), 9)
 	local keys = {}
 	for _, product in Products.list() do
 		check(product.key .. " is unique", not keys[product.key])

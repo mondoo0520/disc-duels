@@ -38,6 +38,7 @@ local SUDDEN_NOTE = "원반이 더 빨라지고 더 많이 튕겨요"
 local RULE_NOTE = string.format("원반으로 맞혀요 · %d점 먼저 따면 승리", Config.WinScore)
 local CLOCK_NOTE = "가운데 숫자가 0이 되면 서든데스"
 local LOST_NOTE = "원반에 맞으면 아웃! 받아치거나 대시로 피해요"
+local VIEW_NOTE = "매치에서는 카메라가 저절로 고정돼요 · Shift는 대시"
 local OUT_NOTE = "아웃! 이번 라운드는 팀원을 지켜봐요"
 
 -- A knockout as the round result tells it.
@@ -68,6 +69,7 @@ export type View = {
 	leave: string, -- text of the leave button, "" hides it
 	leaveSure: boolean, -- the next press leaves
 	status: boolean,
+	viewNote: boolean, -- mouse only: what the camera and Shift do in a match
 	crosshair: boolean,
 }
 
@@ -92,6 +94,7 @@ function Hud.newView(): View
 		leave = "",
 		leaveSure = false,
 		status = false,
+		viewNote = false,
 		crosshair = false,
 	}
 end
@@ -216,6 +219,15 @@ function Hud.build(parent: Instance)
 		abilities[i] = cell
 	end
 
+	local viewNote = Kit.label(gui, "ViewNote", TEXT.Body, { Visible = false, Text = VIEW_NOTE })
+	Kit.edge(viewNote)
+	Kit.fit(viewNote, Kit.textSize(TEXT.Body))
+	Kit.place(viewNote, {
+		pc = { 0.5, 1, 0, -128, 700, 34 },
+		tablet = { 0.5, 1, 0, -96, 560, 28 },
+		phone = { 0.5, 1, 0, -74, 420, 22 },
+	})
+
 	local leave = Kit.newButton(gui, "Leave", "나가기", "Second")
 	leave.button.Visible = false
 	leave.button.Selectable = false -- the pad has its own key, A must stay the jump button
@@ -259,6 +271,7 @@ function Hud.build(parent: Instance)
 		dim = dim,
 		crosshair = crosshair,
 		status = status,
+		viewNote = viewNote,
 		abilities = abilities,
 		leave = leave,
 		ally = ally,
@@ -357,6 +370,9 @@ function Hud.draw(refs: any, view: View)
 	end
 	if isNew(shown, "status", view.status) then
 		refs.status.Visible = view.status
+	end
+	if isNew(shown, "viewNote", view.viewNote) then
+		refs.viewNote.Visible = view.viewNote
 	end
 	if isNew(shown, "crosshair", view.crosshair) then
 		refs.crosshair.Visible = view.crosshair
@@ -538,7 +554,7 @@ local function practiceHint(refs: any): string
 	local how = "원반이 날아오면 받아치기 버튼"
 	if UserInputService.PreferredInput ~= Enum.PreferredInput.Touch then
 		local cell = refs.abilities[table.find(Kit.KINDS, "Parry")]
-		how = "원반이 날아오면 " .. cell.key.Text .. "로 받아치기"
+		how = string.format("받아치기는 %s! 원반이 날아오면 눌러요", cell.key.Text)
 	end
 	return how
 end
@@ -598,6 +614,10 @@ local function readRound(match: Folder, id: number, mine: number, theirs: number
 	local root = Arena.localRoot()
 	local out = root ~= nil and root:GetAttribute("KO") == true
 	view.crosshair = untilLive <= 0 and root ~= nil and not out
+	view.viewNote = mine + theirs == 0
+		and untilLive > -ROUND_NOTICE_TIME
+		and UserInputService.PreferredInput == Enum.PreferredInput.KeyboardAndMouse
+		and match:GetAttribute("Tutorial") ~= true
 	if out and untilLive <= 0 and match:GetAttribute("Mode") == "2v2" then
 		setNotice(OUT_NOTE, POLL) -- the camera is on the teammate now
 	end
@@ -686,6 +706,7 @@ local function update(refs: any)
 	view.countdown, view.word = "", ""
 	view.cause, view.effect = "", ""
 	view.crosshair = false
+	view.viewNote = false
 	if now >= noticeUntil or not view.strip then
 		view.notice = ""
 	end

@@ -2,14 +2,14 @@
 -- Cosmetic catalog. Looks only: no cosmetic changes hit size, visible size, or the team and threat colors.
 -- The `look` fields are read only by the client view code (DiscPatterns, TrailStyles, KoStyles, Cards.CosmeticArt).
 -- look fields:
---   Disc { pattern, material, body, accent?, detail? }  body and accent also color the chips of a parry or bounce
+--   Disc { pattern, material, body, accent?, detail?, grade? }  body and accent also color the chips of a parry or bounce
 --   Trail { style, colors? }  colors: up to 2, for the decoration only; the threat color replaces them
 --   KO { style, colors? }  colors: up to 4
 -- Keep every color away from the team and threat colors: chips and bursts must not read as a team.
 
 export type Kind = "Disc" | "Trail" | "KO"
 export type Rarity = "Default" | "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary"
-export type Source = "Default" | "Coins" | "Level" | "Pass"
+export type Source = "Default" | "Coins" | "Level" | "Pass" | "Season"
 
 export type Cosmetic = {
 	id: string,
@@ -20,6 +20,7 @@ export type Cosmetic = {
 	price: number?, -- coins; nil when it cannot be bought with coins
 	level: number?, -- source "Level": unlocked from this level on
 	pass: string?, -- source "Pass": key in Defs.Products
+	season: number?, -- source "Season": a reward of that battle pass (where it sits is in Defs.Seasons)
 	look: { [string]: any },
 }
 
@@ -228,6 +229,83 @@ local ITEMS: { Cosmetic } = {
 		},
 	},
 
+	-- battle pass: discs
+	{
+		id = "disc_s1_snow",
+		kind = "Disc",
+		name = "눈송이",
+		rarity = "Uncommon",
+		source = "Season",
+		season = 1,
+		look = { pattern = "Snowflake", material = "SmoothPlastic", body = rgb(74, 84, 168), accent = rgb(248, 250, 255) },
+	},
+	{
+		id = "disc_s1_star",
+		kind = "Disc",
+		name = "꼬마별",
+		rarity = "Rare",
+		source = "Season",
+		season = 1,
+		look = { pattern = "Pentagram", material = "SmoothPlastic", body = rgb(62, 40, 112), accent = rgb(255, 226, 96) },
+	},
+	{
+		id = "disc_s1_crystal",
+		kind = "Disc",
+		name = "얼음 결정",
+		rarity = "Epic",
+		source = "Season",
+		season = 1,
+		look = { pattern = "Crystal", material = "Glass", body = rgb(206, 186, 255), accent = rgb(250, 245, 255), detail = rgb(70, 50, 130) },
+	},
+	{
+		id = "disc_s1_aurora1",
+		kind = "Disc",
+		name = "새벽 오로라",
+		rarity = "Epic",
+		source = "Season",
+		season = 1,
+		look = {
+			pattern = "Aurora",
+			material = "SmoothPlastic",
+			body = rgb(24, 26, 62),
+			accent = rgb(120, 235, 160),
+			detail = rgb(165, 110, 240),
+			grade = 1,
+		},
+	},
+	{
+		id = "disc_s1_aurora2",
+		kind = "Disc",
+		name = "별빛 오로라",
+		rarity = "Legendary",
+		source = "Season",
+		season = 1,
+		look = {
+			pattern = "Aurora",
+			material = "SmoothPlastic",
+			body = rgb(24, 26, 62),
+			accent = rgb(90, 255, 150),
+			detail = rgb(180, 90, 255),
+			grade = 2,
+		},
+	},
+	{
+		id = "disc_s1_aurora3",
+		kind = "Disc",
+		name = "은하 오로라",
+		rarity = "Legendary",
+		source = "Season",
+		season = 1,
+		look = {
+			pattern = "Aurora",
+			material = "SmoothPlastic",
+			body = rgb(16, 12, 40),
+			accent = rgb(110, 255, 150),
+			detail = rgb(200, 90, 255),
+			grade = 3,
+		},
+	},
+
 	-- trails ---------------------------------------------------------------
 	{
 		id = "trail_default",
@@ -310,6 +388,35 @@ local ITEMS: { Cosmetic } = {
 		look = { style = "Eclipse", colors = { rgb(255, 214, 92), rgb(150, 80, 235) } },
 	},
 
+	-- battle pass: trails
+	{
+		id = "trail_s1_snow",
+		kind = "Trail",
+		name = "눈보라",
+		rarity = "Rare",
+		source = "Season",
+		season = 1,
+		look = { style = "Snowfall", colors = { rgb(250, 250, 255) } },
+	},
+	{
+		id = "trail_s1_curtain",
+		kind = "Trail",
+		name = "오로라 커튼",
+		rarity = "Epic",
+		source = "Season",
+		season = 1,
+		look = { style = "Curtain", colors = { rgb(100, 255, 150), rgb(180, 90, 255) } },
+	},
+	{
+		id = "trail_s1_milky",
+		kind = "Trail",
+		name = "은하수",
+		rarity = "Legendary",
+		source = "Season",
+		season = 1,
+		look = { style = "MilkyWay", colors = { rgb(255, 240, 190), rgb(170, 90, 255) } },
+	},
+
 	-- KO effects -----------------------------------------------------------
 	{
 		id = "ko_default",
@@ -384,6 +491,26 @@ local ITEMS: { Cosmetic } = {
 		source = "Pass",
 		pass = "LimitedBundle",
 		look = { style = "Eclipse", colors = { rgb(255, 214, 92), rgb(150, 80, 235), rgb(255, 250, 225) } },
+	},
+
+	-- battle pass: KO effects
+	{
+		id = "ko_s1_meteor",
+		kind = "KO",
+		name = "별똥비",
+		rarity = "Epic",
+		source = "Season",
+		season = 1,
+		look = { style = "Meteors", colors = { rgb(255, 232, 120), rgb(250, 245, 255), rgb(190, 130, 255) } },
+	},
+	{
+		id = "ko_s1_aurora",
+		kind = "KO",
+		name = "오로라 폭풍",
+		rarity = "Legendary",
+		source = "Season",
+		season = 1,
+		look = { style = "Aurora", colors = { rgb(100, 255, 150), rgb(180, 90, 255), rgb(250, 245, 255) } },
 	},
 }
 

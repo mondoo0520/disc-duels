@@ -17,6 +17,7 @@ local Model = require(script:WaitForChild("Model")) :: any
 local View = require(script:WaitForChild("View")) :: any
 local Windows = require(script.Parent:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
 local Passes = Windows.load(script.Parent, "Passes") -- game passes and coin packs have their own window
+local BattlePass = Windows.load(script.Parent, "BattlePass")
 
 local POLL = 0.1
 local PROMPT_DISTANCE = 8 -- a duel pad starts 7.5 studs from the kiosk; its people should not get the prompt
@@ -193,6 +194,10 @@ local handlers = {
 		local act = Model.action(Model.item(kind, id), view, pending ~= nil).act
 		if act == "Products" then
 			openPasses()
+		elseif act == "BattlePass" then
+			if BattlePass then
+				BattlePass.open() -- closes this window
+			end
 		elseif act then
 			if act == "Buy" then
 				notePick() -- the card may have been picked for the player

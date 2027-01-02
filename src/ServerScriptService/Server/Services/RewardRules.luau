@@ -25,6 +25,7 @@ export type Outcome = {
 	lines: { MatchRules.RewardLine }, -- without Double
 	base: number, -- coins before multipliers
 	xpGain: number,
+	seasonGain: number, -- battle pass experience
 	xp: number, -- total after the match
 	levelsGained: number,
 }
@@ -88,6 +89,7 @@ function RewardRules.match(
 			lines = {},
 			base = 0,
 			xpGain = 0,
+			seasonGain = 0,
 			xp = state.xp,
 			levelsGained = 0,
 		}
@@ -119,6 +121,8 @@ function RewardRules.match(
 	if result.isBotMatch then
 		xpGain = math.floor(xpGain * R.BotFactor)
 	end
+	local S = Config.Season
+	local seasonGain = math.floor((S.XpPlayed + (if won then S.XpWin else 0) + rounds * S.XpRoundWin) * factor)
 	local before = RewardRules.level(state.xp)
 	local after = RewardRules.level(state.xp + xpGain)
 	return {
@@ -129,6 +133,7 @@ function RewardRules.match(
 		lines = lines,
 		base = base,
 		xpGain = xpGain,
+		seasonGain = seasonGain,
 		xp = state.xp + xpGain,
 		levelsGained = after - before,
 	}
@@ -152,9 +157,9 @@ end
 
 -- Coins ----------------------------------------------------------------------
 
--- Bought and debug coins are never multiplied.
+-- Bought and debug coins are never multiplied, and battle pass coins are what the window says.
 function RewardRules.isMultiplied(reason: string): boolean
-	return reason ~= "Purchase" and reason ~= "Debug"
+	return reason ~= "Purchase" and reason ~= "Debug" and reason ~= "Season"
 end
 
 -- A whole number of coins, 0 for anything that is not a positive finite number.

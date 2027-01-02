@@ -33,7 +33,7 @@ local LINE_NAMES = {
 	Played = "매치 참가",
 	Win = "매치 승",
 	Streak = "연승",
-	Double = "코인 2배 패스",
+	Double = "코인 2배 번들",
 }
 
 local lastRequest = -math.huge
@@ -167,7 +167,18 @@ local function buildPanel(gui: Instance)
 	meter.frame.AnchorPoint = Vector2.new(0, 1)
 	meter.frame.Position = UDim2.fromScale(0, 1)
 
-	local buttons = pairRow(panel, "Buttons", 56, 12)
+	-- Battle pass: hidden between seasons.
+	local seasonRow = pairRow(panel, "Season", 50, 12)
+	local seasonText = pairRow(seasonRow, "Text", 26, 1)
+	local season = sideLabel(seasonText, "Level", TEXT.Small, false)
+	local seasonGain = sideLabel(seasonText, "Gain", TEXT.Small, true, COLOR.Sub)
+	seasonGain.FontFace = Kit.FONT_SUB
+	local seasonMeter = Kit.newMeter(seasonRow, "Meter", 16)
+	seasonMeter.frame.AnchorPoint = Vector2.new(0, 1)
+	seasonMeter.frame.Position = UDim2.fromScale(0, 1)
+	;(seasonMeter.frame:FindFirstChild("Fill") :: Frame).BackgroundColor3 = Color3.fromRGB(190, 130, 255)
+
+	local buttons = pairRow(panel, "Buttons", 56, 13)
 	local rematch = Kit.newButton(buttons, "Rematch", "재대결", "Main")
 	rematch.button.Size = UDim2.new(0.5, -8, 1, 0)
 	rematch.button.Modal = true -- keeps the mouse free while the panel is up
@@ -190,6 +201,7 @@ local function buildPanel(gui: Instance)
 		level = level,
 		gain = gain,
 		meter = meter,
+		season = { row = seasonRow, level = season, gain = seasonGain, meter = seasonMeter },
 		rematch = rematch,
 		lobby = lobby,
 	}
@@ -305,7 +317,7 @@ function MatchResult.drawRewards(panel: any, data: any, levelBefore: number?)
 		local dim = view.id == "Double" and not (type(data) == "table" and data.doubled == true)
 		if dim then
 			coins = total -- what the pass would have added; it doubles the match coins
-			name ..= "가 있으면"
+			name ..= "이 있으면"
 		end
 		view.name.Text = name
 		view.coins.Text = if coins > 0 then "+" .. Kit.comma(coins) else NONE
@@ -328,6 +340,15 @@ function MatchResult.drawRewards(panel: any, data: any, levelBefore: number?)
 	panel.level.Text = levelText
 	panel.gain.Text = string.format("+%d 경험치 · %d/%d", numberOr(xp.gain, 0), inLevel, toNext)
 	panel.meter.set(inLevel / toNext)
+
+	local pass: any = if type(data) == "table" and type(data.season) == "table" then data.season else nil
+	panel.season.row.Visible = pass ~= nil
+	if pass then
+		local at, need = numberOr(pass.inLevel, 0), math.max(1, numberOr(pass.toNext, 100))
+		panel.season.level.Text = string.format("배틀 패스 레벨 %d", numberOr(pass.level, 0))
+		panel.season.gain.Text = string.format("+%d XP · %d/%d", numberOr(pass.gain, 0), at, need)
+		panel.season.meter.set(at / need)
+	end
 end
 
 -- `agreed` of `humans` want a rematch; `mine` is my own answer. `alone`: the other team has left the game.

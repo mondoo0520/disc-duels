@@ -97,6 +97,12 @@ local Cosmetics = run(Shared.Defs.Cosmetics.Source, "Cosmetics", {})
 local SettingsDefs = run(Shared.Defs.Settings.Source, "Settings", {})
 local Profile = run(Services.Profile.Source, "Profile", {})
 local ShopRules = run(Services.ShopRules.Source, "ShopRules", {})
+local Seasons = run(Shared.Defs.Seasons.Source, "Seasons", {
+	script = { Parent = { Parent = { Config = "Config" } } },
+	require = function(): any
+		return Config
+	end,
+})
 
 -- options: start (services to start), ids (products get test ids), live (not Studio), ownsPass(userId, id, world),
 -- stores ({ [name]: { [key]: value } })
@@ -380,7 +386,7 @@ local function newWorld(options: any): any
 		id += 1
 		return `id = {if options.ids then id else 0},`
 	end)
-	assert(replaced == 6, "six products expected")
+	assert(replaced == 9, "nine products expected")
 	local modules: { [string]: any } = {
 		Config = Config,
 		Cosmetics = Cosmetics,
@@ -389,6 +395,7 @@ local function newWorld(options: any): any
 		Products = run(productSource, "Products", {}),
 		Profile = Profile,
 		ShopRules = ShopRules,
+		Seasons = Seasons,
 		DataService = Data,
 		MatchHooks = {},
 		MatchRules = {},
@@ -410,6 +417,9 @@ local function newWorld(options: any): any
 			os = setmetatable({
 				clock = function()
 					return world.now
+				end,
+				time = function()
+					return world.unixNow or os.time()
 				end,
 			}, { __index = os }),
 			Instance = {
@@ -635,7 +645,7 @@ section("Everything owned", function()
 	local owned, want = {}, {}
 	for _, kind in ShopRules.KINDS do
 		for _, entry in Cosmetics.list(kind) do
-			if entry.source == "Coins" then
+			if entry.source == "Coins" or entry.source == "Season" then
 				owned[entry.id] = true
 			end
 			if entry.source ~= "Default" then
@@ -645,7 +655,7 @@ section("Everything owned", function()
 	end
 	local p = world.join(1, { xp = 23200, owned = owned })
 	equal("all ids, defaults left out", p.long.Owned, table.concat(want, ","))
-	equal("28 ids", #want, 28)
+	equal("39 ids", #want, 39)
 	check("every one can be worn", world.ask(p, "Equip", "KO", "ko_limited").ok and world.ask(p, "Equip", "Trail", "trail_vip").ok)
 	world.finish("everything owned")
 
@@ -811,7 +821,7 @@ section("Products without ids", function()
 			and p:GetAttribute("PassVip") == false
 			and p:GetAttribute("PassLimitedBundle") == false
 	)
-	check("start line", table.find(world.prints, "[DD] products: 0 of 6 have an id"))
+	check("start line", table.find(world.prints, "[DD] products: 0 of 9 have an id"))
 	local receipt = world.receipt("r0", 0, 1)
 	check("receipt with product id 0", receipt.decision == NOT_YET and world.data.get(p).coins == 10)
 	world.finish("products without ids")
@@ -1010,6 +1020,45 @@ section("Prompts", function()
 		check(`prompt({typeof(key)})`, not ok and reason == "Unknown")
 	end
 	world.finish("prompts")
+end)
+
+section("Battle pass rows", function()
+	local owned: { [number]: boolean } = {}
+	local season = Seasons.LIST[1]
+	local function visit(now: number, ...: string): any
+		table.clear(owned)
+		local world = newWorld({
+			ids = true,
+			start = SHOP,
+			ownsPass = function(_, id, w)
+				return owned[id] == true
+			end,
+		})
+		world.unixNow = now
+		local products = world.module("Products")
+		for _, key in { ... } do
+			owned[products.get(key).id] = true
+		end
+		local p = world.join(1, {})
+		return function(key: string): string
+			local answer = world.ask(p, "Prompt", key)
+			return if answer.ok then "window" else answer.reason
+		end
+	end
+	local during = season.startsAt + 1000
+	local none = visit(during)
+	equal("star for a newcomer", none("S1Star"), "window")
+	equal("galaxy for a newcomer", none("S1Galaxy"), "window")
+	equal("no upgrade without the star row", none("S1Upgrade"), "NotForSale")
+	local star = visit(during, "S1Star")
+	equal("star twice", star("S1Star"), "Owned")
+	equal("upgrade after star", star("S1Upgrade"), "window")
+	local galaxy = visit(during, "S1Galaxy")
+	equal("star after galaxy", galaxy("S1Star"), "Owned")
+	equal("upgrade after galaxy", galaxy("S1Upgrade"), "Owned")
+	equal("nothing after the season", visit(season.endsAt + 1)("S1Star"), "NotForSale")
+	local item = Cosmetics.get("Disc", "disc_s1_snow")
+	check("a season cosmetic cannot be bought with coins", select(2, ShopRules.judgeBuy(item, Profile.default(), 1, {})) == "NotForSale")
 end)
 
 -- ProductService: receipts ---------------------------------------------------

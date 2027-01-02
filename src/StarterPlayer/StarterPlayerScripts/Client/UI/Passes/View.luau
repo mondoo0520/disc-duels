@@ -1,5 +1,5 @@
 --!strict
--- Draws the pass window: three passes on top, three coin packs below. Knows no player and no remotes.
+-- Draws the bundle window ("번들" on screen; passes in the code and on Roblox): three passes on top, three coin packs below. Knows no player and no remotes.
 -- Price and picture come from the product on Roblox, so this window never disagrees with the purchase window.
 
 local ContentProvider = game:GetService("ContentProvider")
@@ -95,7 +95,7 @@ end
 function View.build(parent: Instance, onBuy: (key: string) -> ())
 	local back = Kit.newScreen("PassesShade", 29, Enum.ScreenInsets.None)
 	local gui = Kit.newScreen("Passes", 30, Enum.ScreenInsets.CoreUISafeInsets)
-	local window = Kit.newWindow(gui, "패스와 코인")
+	local window = Kit.newWindow(gui, "번들과 코인")
 	window.dim.Parent = back -- covers the notches too
 	Kit.place(window.frame, {
 		pc = { 0.5, 0.5, 0, 0, 1320, 830 },

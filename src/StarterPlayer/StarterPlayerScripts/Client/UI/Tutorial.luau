@@ -1,8 +1,10 @@
 --!strict
--- The guide of the tutorial: one line at the top with the key to press, how far it is, and a skip button in the corner.
+-- First a window with the controls and a start button, then the guide of the tutorial: one line at the top with the key to press, how far it is, and a skip button in the corner.
 -- Back in the lobby it offers the next thing to do. Steps are counted by TutorialService (contract 19.3).
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -17,6 +19,8 @@ local Kit = require(script.Parent:WaitForChild("Kit")) :: any
 local MatchResult = require(script.Parent:WaitForChild("MatchResult")) :: any
 local PracticeFeedback = require(script.Parent:WaitForChild("PracticeFeedback")) :: any
 local Windows = require(script.Parent:WaitForChild("LobbyHud"):WaitForChild("Windows")) :: any
+
+local LoadingScreen = (require :: any)(ReplicatedFirst:WaitForChild("LoadingScreen"))
 
 local COLOR = Kit.COLOR
 local TEXT = Kit.TEXT
@@ -141,6 +145,110 @@ local function buildCard(gui: Instance, back: Instance)
 	return { window = window, go = go, later = later }
 end
 
+-- What the game is, the controls of this device, start and skip.
+local function buildIntro(gui: Instance, back: Instance)
+	local window = Kit.newWindow(gui, Defs.TITLE)
+	window.dim.Parent = back
+	local frame = window.frame
+	frame.Name = "Intro"
+	Kit.place(frame, {
+		pc = { 0.5, 0.5, 0, 0, 980, 560 },
+		tablet = { 0.5, 0.5, 0, 0, 760, 440 },
+		phone = { 0.5, 0.5, 0, 0, 700, 316 },
+	})
+	frame.SelectionGroup = true
+	window.right.Visible = false -- two buttons below, no cross
+	local body = window.body
+	Kit.pad(body, 28, 0)
+	local about = Kit.label(body, "About", TEXT.Strong, {
+		Size = UDim2.new(1, 0, 0, 36),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	Kit.fit(about, Kit.textSize(TEXT.Strong))
+	about.Text = Defs.ABOUT
+	local length = Kit.label(body, "Length", TEXT.Body, {
+		Position = UDim2.fromOffset(0, 38),
+		Size = UDim2.new(1, 0, 0, 30),
+		FontFace = Kit.FONT_SUB,
+		TextColor3 = COLOR.Sub,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	length.Text = Defs.LENGTH
+	local cells = Kit.group(body, "Controls")
+	local keys: { [number]: TextLabel } = {}
+	for index, entry in Defs.GUIDE do
+		local cell = Kit.make("Frame", cells, { Name = entry.icon, BackgroundColor3 = COLOR.Card })
+		Kit.round(cell, Kit.RADIUS.Card)
+		local column, row = (index - 1) % 2, (index - 1) // 2
+		cell.Position = UDim2.new(column * 0.5, column * 7, row * 0.5, row * 7)
+		cell.Size = UDim2.new(0.5, -7, 0.5, -7)
+		Kit.icon(cell, entry.icon, {
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 18, 0.5, 0),
+			Size = UDim2.fromOffset(48, 48),
+		})
+		local texts = Kit.group(cell, "Texts", { Position = UDim2.fromOffset(84, 0), Size = UDim2.new(1, -96, 1, 0) })
+		Kit.list(texts, "Y", 0)
+		local name = Kit.label(texts, "Name", TEXT.Small, {
+			LayoutOrder = 1,
+			Size = UDim2.new(1, 0, 0, 26),
+			FontFace = Kit.FONT_SUB,
+			TextColor3 = COLOR.Sub,
+			TextXAlignment = Enum.TextXAlignment.Left,
+		})
+		name.Text = entry.name
+		local key = Kit.label(texts, "Key", TEXT.Strong, {
+			LayoutOrder = 2,
+			Size = UDim2.new(1, 0, 0, 38),
+			TextXAlignment = Enum.TextXAlignment.Left,
+		})
+		Kit.fit(key, Kit.textSize(TEXT.Strong))
+		keys[index] = key
+	end
+	local buttons = Kit.group(body, "Buttons", { AnchorPoint = Vector2.new(0, 1) })
+	Kit.list(buttons, "X", 14)
+	local go = Kit.newButton(buttons, "Start", "시작", "Main")
+	go.button.LayoutOrder = 1
+	go.button.Modal = true -- frees the mouse
+	local skip = Kit.newButton(buttons, "SkipAll", "건너뛰기", "Second")
+	skip.button.LayoutOrder = 2
+	local header = window.title.Parent :: Frame
+	Kit.onLayout(frame, function(class)
+		local phone = class == "phone"
+		local headerHeight = if phone then 62 else 84
+		header.Size = UDim2.new(1, 0, 0, headerHeight)
+		body.Position = UDim2.fromOffset(0, headerHeight)
+		body.Size = UDim2.new(1, 0, 1, -headerHeight)
+		local height = Kit.touch(64)
+		local edge = if phone then 14 else 28
+		buttons.Position = UDim2.new(0, 0, 1, -edge)
+		buttons.Size = UDim2.new(1, 0, 0, height)
+		go.button.Size = UDim2.new(0.65, -7, 1, 0)
+		skip.button.Size = UDim2.new(0.35, -7, 1, 0)
+		local top = if phone then 76 else 90
+		cells.Position = UDim2.fromOffset(0, top)
+		cells.Size = UDim2.new(1, 0, 1, -top - height - edge - (if phone then 12 else 20))
+	end)
+	local shownInput: Enum.PreferredInput? = nil
+	return {
+		window = window,
+		go = go,
+		skip = skip,
+		setInput = function(input: Enum.PreferredInput)
+			if input == shownInput then
+				return
+			end
+			shownInput = input
+			for index, entry in Defs.GUIDE do
+				keys[index].Text = if input == Enum.PreferredInput.Touch
+					then entry.touch
+					elseif input == Enum.PreferredInput.Gamepad then entry.pad
+					else entry.mouse
+			end
+		end,
+	}
+end
+
 function Tutorial.build(parent: Instance)
 	local gui = Kit.newScreen("TutorialGuide", 11)
 	gui.Enabled = false
@@ -158,11 +266,12 @@ function Tutorial.build(parent: Instance)
 	local back = Kit.newScreen("TutorialShade", 29, Enum.ScreenInsets.None)
 	local cardGui = Kit.newScreen("TutorialCard", 30, Enum.ScreenInsets.CoreUISafeInsets)
 	local card = buildCard(cardGui, back)
+	local intro = buildIntro(cardGui, back)
 	local toast = Kit.newToast(cardGui)
 	gui.Parent = parent
 	back.Parent = parent
 	cardGui.Parent = parent
-	return { gui = gui, guide = guide, skip = skip, card = card, toast = toast }
+	return { gui = gui, guide = guide, skip = skip, card = card, intro = intro, toast = toast }
 end
 
 -- ---------------------------------------------------------------- drawing
@@ -211,6 +320,8 @@ local shown = 0 -- step on the guide
 local counted = 0 -- step the server is at
 local nextAt = 0
 local cardOpen = false
+local introOpen = false
+local introSeen = false -- of this run: skipping it still tells where to find the tutorial
 local refs: any = nil
 
 local function setCard(on: boolean)
@@ -233,19 +344,36 @@ local function onLeft(last: number)
 	end
 end
 
+local function updateIntro(match: Folder?, step: number)
+	local on = match ~= nil and step == Defs.INTRO and match:GetAttribute("Phase") == "Round" and not LoadingScreen.isShown()
+	if on then
+		refs.intro.setInput(UserInputService.PreferredInput)
+	end
+	if on == introOpen then
+		return
+	end
+	introOpen = on
+	introSeen = introSeen or on
+	refs.intro.window.setOpen(on)
+	if on and UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		GuiService.SelectedObject = refs.intro.go.button
+	end
+end
+
 local function update()
 	local match = Arena.current()
 	local value = player:GetAttribute("TutorialStep")
 	local step = if type(value) == "number" then value else 0
 	local now = os.clock()
+	updateIntro(match, step)
 	local on = match ~= nil and match:GetAttribute("Tutorial") == true and step > 0
 	if refs.gui.Enabled ~= on then
 		refs.gui.Enabled = on
 	end
 	if not on then
-		if counted > 0 and match == nil and step == 0 then
+		if (counted > 0 or introSeen) and match == nil and step == 0 then
 			local last = counted
-			counted, shown = 0, 0
+			counted, shown, introSeen = 0, 0, false
 			onLeft(last)
 		end
 		if cardOpen and match then
@@ -289,6 +417,15 @@ function Tutorial.start()
 	started = true
 	refs = Tutorial.build(player:WaitForChild("PlayerGui"))
 	refs.skip.onPress(function()
+		MatchResult.request("Leave")
+	end)
+	refs.intro.go.onPress(function()
+		local remote = ReplicatedStorage.Shared.Remotes:FindFirstChild("TutorialRequest")
+		if remote then
+			(remote :: RemoteEvent):FireServer("Begin")
+		end
+	end)
+	refs.intro.skip.onPress(function()
 		MatchResult.request("Leave")
 	end)
 	local function close()

@@ -25,6 +25,7 @@ local MODULES: { Entry } = {
 	{ folder = "UI", name = "Prompts", optional = true }, -- before Shop, which makes the kiosk prompt
 	{ folder = "UI", name = "Shop", optional = true },
 	{ folder = "UI", name = "Passes", optional = true },
+	{ folder = "UI", name = "BattlePass", optional = true },
 	{ folder = "UI", name = "Quests", optional = true },
 	{ folder = "UI", name = "Play", optional = true },
 	{ folder = "UI", name = "Settings", optional = true },

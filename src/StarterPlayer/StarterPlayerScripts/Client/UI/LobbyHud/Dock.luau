@@ -1,5 +1,5 @@
 --!strict
--- Menu at the bottom center of the lobby: a wide play button, then missions, shop, passes and settings.
+-- Menu at the bottom center of the lobby: a wide play button, then missions, shop, bundles and settings.
 -- Only draws and hands out its buttons; LobbyHud decides when it is on screen and what a press does.
 -- On a phone it stays between the thumbstick and the jump button (the middle 45% of the width).
 
@@ -46,7 +46,7 @@ function Dock.build(parent: Instance)
 	play.button.Content.Label.TextSize = Kit.textSize(TEXT.Title)
 	local quests = newTile(frame, "QuestsButton", "미션", "Mission", 2)
 	local shop = newTile(frame, "ShopButton", "상점", "Shop", 3)
-	local passes = newTile(frame, "PassesButton", "패스", "Crown", 4)
+	local passes = newTile(frame, "PassesButton", "번들", "Crown", 4)
 	local settings = newTile(frame, "SettingsButton", "설정", "Gear", 5)
 
 	Kit.onLayout(frame, function(class)

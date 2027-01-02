@@ -22,8 +22,11 @@ local Quests = Windows.load(script.Parent, "Quests")
 local Shop = Windows.load(script.Parent, "Shop")
 local Passes = Windows.load(script.Parent, "Passes")
 local Settings = Windows.load(script.Parent, "Settings")
+local BattlePass = Windows.load(script.Parent, "BattlePass")
+local PassTile = if BattlePass then Windows.load(script.Parent:WaitForChild("BattlePass"), "Tile") else nil
 local Arena = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Arena")) :: any
 local UiKeys = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("UiKeys")) :: any
+local Camera = require(script.Parent.Parent:WaitForChild("Controllers"):WaitForChild("Camera")) :: any
 local LoadingScreen = (require :: any)(ReplicatedFirst:WaitForChild("LoadingScreen"))
 
 local COLOR = Kit.COLOR
@@ -42,6 +45,7 @@ local OFFLINE_AFTER = 10 -- seconds without loaded data before the player is tol
 local COIN_POP = 1.15 -- small enough to stay inside the purse, so the row does not move
 local FILL_KEY = Enum.KeyCode.DPadUp
 local LEAVE_KEY = Enum.KeyCode.DPadDown
+local LOCK_TEXT, UNLOCK_TEXT = "Shift  카메라 고정", "Shift  고정 풀기"
 
 export type View = {
 	visible: boolean,
@@ -194,6 +198,19 @@ local function buildAsk(gui: ScreenGui)
 	return { frame = strip, fill = fill, wait = wait }
 end
 
+-- Mouse only: how to lock the view in the lobby. In the corner, on the level of the menu.
+local function buildLockHint(gui: Instance): TextLabel
+	local label = Kit.label(gui, "LockHint", TEXT.Small, {
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -24, 1, -24),
+		Size = UDim2.fromOffset(260, 28),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Visible = false,
+	})
+	Kit.edge(label)
+	return label
+end
+
 -- The strip sits on the middle of the screen when it can, else between the coins and the right edge.
 local function placeQueue(refs: any)
 	local gui, scale = refs.top, Kit.scale()
@@ -229,6 +246,7 @@ function LobbyHud.build(parent: Instance)
 		start = buildStart(center),
 		ask = buildAsk(below),
 		dock = Dock.build(menu),
+		lockHint = buildLockHint(menu),
 	}
 	local function fit()
 		placeQueue(refs)
@@ -382,6 +400,11 @@ local function update(refs: any)
 		view.ask = false
 	end
 	view.dock = view.visible and not Windows.anyOpen()
+	local hint = if not Camera.canLobbyLock() then "" elseif Camera.isLobbyLocked() then UNLOCK_TEXT else LOCK_TEXT
+	if refs.lockHint.Text ~= hint then
+		refs.lockHint.Text = hint
+		refs.lockHint.Visible = hint ~= ""
+	end
 	LobbyHud.draw(refs, view)
 	if coinsGained and view.visible and not LoadingScreen.isShown() then
 		coinsGained = false
@@ -457,6 +480,13 @@ function LobbyHud.start()
 	startedAt = os.clock()
 	local refs = LobbyHud.build(Players.LocalPlayer:WaitForChild("PlayerGui"))
 	watchStats(refs)
+	if PassTile then
+		local tile = PassTile.build(refs.menu)
+		tile.Activated:Connect(function()
+			BattlePass.open()
+			update(refs)
+		end)
+	end
 	for name, window in { play = Play, quests = Quests, shop = Shop, passes = Passes, settings = Settings } do
 		refs.dock[name].onPress(function()
 			window.open()

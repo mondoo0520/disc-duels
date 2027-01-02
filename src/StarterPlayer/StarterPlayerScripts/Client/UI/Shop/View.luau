@@ -45,7 +45,7 @@ function View.build(parent: Instance, handlers: Handlers)
 
 	local coins = Kit.newCoins(window.right, TEXT.Strong)
 	coins.frame.LayoutOrder = 1
-	local passes = Kit.newButton(window.right, "Passes", "패스", "Second", "Crown")
+	local passes = Kit.newButton(window.right, "Passes", "번들", "Second", "Crown")
 	passes.button.LayoutOrder = 2
 	passes.onPress(handlers.onPasses)
 	Kit.onLayout(passes.button, function()
